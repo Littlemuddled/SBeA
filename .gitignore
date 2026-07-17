@@ -1,0 +1,70 @@
+# ─── Python bytecode & cache ─────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+
+# ─── Virtual envs & build dirs ───────────────────────────
+.venv/
+venv/
+env/
+build/
+dist/
+
+# ─── Test / coverage ─────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ─── IDE ──────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ─── OS ──────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# ─── JVM crash logs (not part of this Python project) ────
+hs_err_pid*.log
+replay_pid*.log
+java_pid*.hprof
+
+# ─── Jupyter ─────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ─── Large data / models / outputs (kept on NAS) ─────────
+# Server paths: /mnt/nas/rat_analyze/SBeA/{data,models,outputs,cache,logs,tmp}
+/data/
+/models/
+/outputs/
+/cache/
+/tmp/
+/logs/
+
+# Heavy artifacts that should never enter this code repo.
+# (Already-tracked files are unaffected; these only block new ones.)
+*.pth
+*.pt
+*.h5
+*.ckpt
+*.npz
+*.mat
+
+# ─── Compiled extensions ─────────────────────────────────
+# Official .pyd/.so under SBeA_tracker/ are already tracked as released
+# binaries; .gitignore never removes already-tracked files.
+# These rules only catch stray build outputs in the Python project.
+sbea_linux/build/
+scripts/build/
+
+# ─── Local scratch ───────────────────────────────────────
+*.tmp
+*.bak
+*.orig

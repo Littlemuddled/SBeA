@@ -1,0 +1,61 @@
+schema_version: 1
+project:
+  name: official_dlc_training_step1_smoke
+  output_dir: /mnt/nas/rat_analyze/SBeA/outputs/regression/unified_dlc_training_step1_smoke
+  cache_dir: /mnt/nas/rat_analyze/SBeA/cache/regression/unified_dlc_training_step1_smoke
+  resume: true
+pipeline: {stages: [dlc_dataset, dlc_train]}
+dataset:
+  fps: 30.0
+  frame_start: 0
+  frame_stop: 9
+  animal_count: 2
+  animal_ids: [A1, A2]
+  cameras:
+    - {name: camera-0, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-0.avi, calibration_index: 3, sync_offset_frames: 0}
+    - {name: camera-1, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-1.avi, calibration_index: 0, sync_offset_frames: 0}
+calibration:
+  format: matlab_sbea
+  path: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-caliParas.mat
+  length_unit: mm
+  use_distortion: false
+pose:
+  keypoints: [nose, left_ear, right_ear, neck, left_front_limb, right_front_limb, left_hind_limb, right_hind_limb, left_front_claw, right_front_claw, left_hind_claw, right_hind_claw, back, root_tail, mid_tail, tip_tail]
+  skeleton: [[nose, left_ear], [nose, right_ear], [left_ear, neck], [right_ear, neck], [neck, back], [back, root_tail], [root_tail, mid_tail], [mid_tail, tip_tail]]
+  score_threshold: 0.5
+models:
+  segmentation: {backend: vistr, checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/vistr/checkpoint0014.pth}
+  pose: {backend: deeplabcut_tensorflow, checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/official/fig2/dlc/snapshot-1030000}
+  identity: {backend: efficientnet_b4, checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig3/id_50cm/reidmodel-body-test20220803-multi-True-effnet.pt}
+identity:
+  source: provided_csv
+  corrected_csv: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-corrpredid.csv
+  csv_track_order: [1, 0]
+inference: {device: cuda:0, triangulation_mode: linear, triangulation_min_views: 2}
+training:
+  enabled: true
+  source_camera: camera-0
+  frame_start: 0
+  frame_count: 9
+  yolact:
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/yolact/yolact_plus_resnet50_2941_100000.pth
+    threshold: 0.05
+  coca: {category_name: mouse}
+  vistr:
+    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/vistr/checkpoint0014.pth
+    resume_checkpoint: null
+    epochs: 1
+    batch_size: 1
+    workers: 0
+  dlc:
+    pose_npz: /mnt/nas/rat_analyze/SBeA/outputs/regression/unified_rec11_9frames/stages/pose2d/camera-0/dlc_video_poses.npz
+    project_name: rec11_pose
+    scorer: sbea
+    crop_size: 320
+    training_fraction: 0.8
+    initial_checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/official/fig2/dlc/snapshot-1030000
+    resume_checkpoint_prefix: null
+    max_iterations: 1
+    display_iterations: 1
+    save_iterations: 1
+behavior: {enabled: false}

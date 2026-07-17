@@ -1,0 +1,292 @@
+schema_version: 1
+project:
+  name: my_multiview_mice
+  output_dir: /mnt/nas/rat_analyze/SBeA/outputs/custom/my_multiview_mice
+  cache_dir: /mnt/nas/rat_analyze/SBeA/cache/custom/my_multiview_mice
+  resume: true
+
+# Optional absolute roots for downstream-only reruns in a new output directory.
+# Null keeps the normal same-project stage dependency.
+inputs:
+  segmentation_root: null
+  pose_root: null
+  reconstruction_npz: null
+
+pipeline:
+  stages: [preflight, sync_check, segmentation, pose2d, reconstruction, identity, quality_report]
+
+dataset:
+  fps: 30.0
+  fps_tolerance: 0.05
+  require_equal_resolution: false
+  frame_start: 0
+  frame_stop: null
+  animal_count: 2
+  animal_ids: [mouse_01, mouse_02]
+  sync_diagnostics:
+    reference_camera: top
+    sample_frame_count: 900
+    max_lag_frames: 30
+    downscale_width: 320
+    smoothing_window: 5
+    minimum_peak_correlation: 0.15
+    minimum_peak_margin: 0.008
+    mismatch_tolerance_frames: 1
+    fail_on_confident_mismatch: true
+  cameras:
+    - name: top
+      video: /mnt/nas/rat_analyze/SBeA/data/custom/top.mp4
+      calibration_index: 0
+      sync_offset_frames: 0
+    - name: front
+      video: /mnt/nas/rat_analyze/SBeA/data/custom/front.mp4
+      calibration_index: 1
+      sync_offset_frames: 0
+    - name: left
+      video: /mnt/nas/rat_analyze/SBeA/data/custom/left.mp4
+      calibration_index: 2
+      sync_offset_frames: 0
+    - name: right
+      video: /mnt/nas/rat_analyze/SBeA/data/custom/right.mp4
+      calibration_index: 3
+      sync_offset_frames: 0
+
+calibration:
+  format: opencv_yaml
+  path: /mnt/nas/rat_analyze/SBeA/data/custom/calibration.yaml
+  length_unit: mm
+  use_distortion: true
+  reprojection_warning_px: 20.0
+
+pose:
+  keypoints:
+    - nose
+    - left_ear
+    - right_ear
+    - neck
+    - left_forepaw
+    - right_forepaw
+    - spine_front
+    - spine_mid
+    - spine_back
+    - left_hindpaw
+    - right_hindpaw
+    - tail_base
+    - tail_1
+    - tail_2
+    - tail_3
+    - tail_tip
+  skeleton:
+    - [nose, left_ear]
+    - [nose, right_ear]
+    - [left_ear, neck]
+    - [right_ear, neck]
+    - [neck, spine_front]
+    - [spine_front, spine_mid]
+    - [spine_mid, spine_back]
+    - [spine_back, tail_base]
+    - [tail_base, tail_1]
+    - [tail_1, tail_2]
+    - [tail_2, tail_3]
+    - [tail_3, tail_tip]
+    - [spine_front, left_forepaw]
+    - [spine_front, right_forepaw]
+    - [spine_back, left_hindpaw]
+    - [spine_back, right_hindpaw]
+  score_threshold: 0.5
+
+arena:
+  size_mm: [600.0, 400.0, 300.0]
+  ground_axis: z
+  ground_keypoints: [left_forepaw, right_forepaw, left_hindpaw, right_hindpaw]
+  rois:
+    - name: feeder
+      type: box3d
+      min_mm: [20.0, 150.0, 0.0]
+      max_mm: [80.0, 250.0, 120.0]
+    - name: water_nozzle
+      type: sphere
+      center_mm: [560.0, 200.0, 100.0]
+      radius_mm: 35.0
+
+models:
+  segmentation:
+    backend: vistr
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/vistr/R50_multi_mice.pth
+  pose:
+    backend: deeplabcut_tensorflow
+    checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/dlc/multi_mice/model.ckpt
+  identity:
+    backend: efficientnet_b4
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/reid/efficientnet_b4.pth
+
+identity:
+  source: model
+  # Must exactly match the output-node order used to train models.identity.
+  class_names: [mouse_01, mouse_02]
+  # Geometry-aware decoding; tune these values on identity-labelled validation clips.
+  # Use official_forward_fill only when reproducing the released corrpredid semantics.
+  correction: temporal_viterbi
+  temporal_motion_scale: 50.0
+  temporal_motion_weight: 0.5
+  temporal_switch_penalty: 1.0
+  # auto keeps exact Viterbi below max_states and uses bounded proposals above it.
+  temporal_max_states: 120
+  temporal_state_mode: auto
+  temporal_beam_width: 64
+  temporal_candidate_states: 256
+  # Mapping from ReID track columns to reconstruction coordinate tracks.
+  coordinate_track_order: [0, 1]
+
+inference:
+  device: cuda:0
+  segmentation_clip_length: 9
+  batch_size: 1
+  # auto keeps exact matching while (animal_count!)^(camera_count-1) is below
+  # the safety limit, then uses a bounded beam search for larger experiments.
+  cross_view_matching_mode: auto
+  cross_view_matching_max_exhaustive_candidates: 4096
+  cross_view_matching_beam_width: 128
+  # Do not prune using only two views: their ray pairs weakly constrain identity.
+  cross_view_matching_min_cameras_before_prune: 3
+  cross_view_matching_allow_unsafe_exhaustive: false
+  # robust_subset retains every 3D point and rejects inconsistent camera observations per keypoint.
+  triangulation_mode: robust_subset
+  triangulation_min_views: 2
+  robust_reprojection_threshold_px: 45.0
+  max_mean_reprojection_px: 100.0
+  identity_batch_size: 32
+
+quality:
+  fail_on_threshold: true
+  max_nan_fraction: 0.0
+  max_mean_reprojection_px: 50.0
+  max_p95_reprojection_px: 100.0
+  max_frame_mean_reprojection_px: 100.0
+  max_camera_p95_reprojection_px: 150.0
+  # Set only after measuring expected true identity transitions in a labelled clip.
+  maximum_identity_switch_frames: null
+  # Set in calibration length units after reviewing a clean pilot clip.
+  maximum_point_jump: null
+  maximum_bone_length: null
+  top_k_reprojection_frames: 4
+
+# Enable these stages only after selecting a short, manually reviewable source interval:
+# pipeline.stages: [yolact_pseudo, coca_dataset, vistr_train]
+training:
+  enabled: false
+  source_camera: top
+  frame_start: 0
+  frame_count: 900
+  yolact:
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/yolact/yolact_plus_resnet50_2941_100000.pth
+    threshold: 0.05
+    # Prefer a manually reviewed RLE JSON. Null uses yolact_pseudo/all_self_mask.json.
+    labels_json: /mnt/nas/rat_analyze/SBeA/data/yolact/my_mice-reviewed-masks.json
+    labels_mask_start_frame: 0
+    training_fraction: 0.8
+    training_initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/yolact/yolact_plus_resnet50_2941_100000.pth
+    training_resume_checkpoint: null
+    iterations: 100000
+    batch_size: 8
+    workers: 4
+    learning_rate: 0.001
+    momentum: 0.9
+    weight_decay: 0.0005
+    random_seed: 42
+  coca:
+    category_name: mouse
+    # Null consumes yolact_pseudo/all_self_mask.json; reviewed masks may be supplied instead.
+    segmentation_json: null
+    mask_start_frame: 0
+    clip_length: 9
+    clip_count: 100
+    clip_stride: 9
+    validation_fraction: 0.1
+    test_fraction: 0.1
+    random_seed: 42
+  vistr:
+    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/vistr/checkpoint0014.pth
+    resume_checkpoint: null
+    epochs: 20
+    batch_size: 1
+    workers: 2
+    maximum_samples: null
+    random_seed: 42
+  reid:
+    # Each root must contain train/<animal_id> and val/<animal_id> images.
+    source_roots:
+      - /mnt/nas/rat_analyze/SBeA/data/reid/my_mice_crops
+    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig3/id_50cm/reidmodel-body-test20220803-multi-True-effnet.pt
+    resume_checkpoint: null
+    epochs: 20
+    batch_size: 16
+    workers: 4
+    learning_rate: 0.0001
+    weight_decay: 0.00001
+    random_seed: 1234
+    freeze_backbone: false
+  dlc:
+    # Point this at reviewed pose2d output; generated labels require manual correction.
+    pose_npz: /mnt/nas/rat_analyze/SBeA/outputs/custom/my_multiview_mice/stages/pose2d/top/dlc_video_poses.npz
+    project_name: my_mice_pose
+    scorer: annotator
+    crop_size: 320
+    training_fraction: 0.8
+    initial_checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/official/fig2/dlc/snapshot-1030000
+    resume_checkpoint_prefix: null
+    max_iterations: 50000
+    display_iterations: 100
+    save_iterations: 5000
+
+behavior:
+  enabled: true
+  social_features:
+    center_keypoint: spine_back
+    scale_keypoint: tail_base
+    target_length: 25.0
+    speed_smoothing_span: 30
+    # Coordinate selection belongs to the behavior model contract; retraining may require changing it.
+    selected_coordinates:
+      nose: [x, y, z]
+      left_ear: [x, y, z]
+      right_ear: [x, y, z]
+      neck: [x, y, z]
+      left_forepaw: [x, y, z]
+      right_forepaw: [x, y, z]
+      spine_front: [x, y, z]
+      spine_mid: [x, y, z]
+      spine_back: [x, y, z]
+      left_hindpaw: [x, y, z]
+      right_hindpaw: [x, y, z]
+      tail_base: [x, y, z]
+      tail_1: [x, y, z]
+      tail_2: [x, y, z]
+      tail_3: [x, y, z]
+      tail_tip: [x, y, z]
+  l1:
+    neighbors: 80
+    umap_min_dist: 0.3
+    cluster_count: 96
+    kmeans_repetitions: 50
+    maximum_segment_length: 5
+    batch_length: 9000
+    random_seed: 1234
+  l2:
+    # Official long-record baseline. Reduce only for an explicitly labelled short-window run.
+    cluster_count: 20
+    minimum_length: 3
+    maximum_length: 12
+    kernel_sigma: 30.0
+    kmeans_repetitions: 50
+    maximum_iterations: 30
+    random_seed: 1234
+  map:
+    random_seed: 42
+    frame_neighbors: 199
+    module_neighbors: 199
+    umap_min_dist: 0.051
+    dtak_sigma: 1.0
+    density_precision: 0.01
+    density_sigma: 24.0
+    parameter_scope: custom long-record k=20 configuration
