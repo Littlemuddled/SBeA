@@ -1,6 +1,6 @@
 # SBeA 官方复现与 Linux Python 迁移记录
 
-最后更新：2026-07-16（Asia/Shanghai）
+最后更新：2026-07-17（Asia/Shanghai）
 
 ## 目标与约束
 
@@ -17,9 +17,9 @@
 | 服务器/仓库检查 | 已完成 | 硬件、存储、源码、入口、二进制和依赖已检查 |
 | Linux 环境 | 已完成 | `sbea` 已创建，PyTorch/TF GPU 与两套 CUDA 扩展实测通过 |
 | 现成 `id3d.mat` 最小案例 | 已完成 | rec11 已下载、CRC 校验、解析、NaN 检查并生成 3D 骨架图 |
-| Tracker 官方流程 | 进行中 | YOLACT++→COCA→VisTR、30 秒四视角 VisTR/DLC、900 帧 3D 已真实运行；官方身份修正规则 27,000 帧精确复现，ReID 900 帧达 98.67% |
-| Mapper 官方流程 | 进行中 | 完整 23,868,000 个 DTAK 值已重算并通过官方矩阵；11,934 模块 UMAP/聚类/图谱已重算；新 3D 的社会特征至图谱已贯通 |
-| 独立 Linux Python 工程 | 进行中 | 统一入口覆盖视觉训练、DLC/ReID训练、鲁棒3D、身份和全部行为阶段；配置、GPU、断点与多格式输出均实测，剩余重点为真实用户数据验收 |
+| Tracker 官方流程 | 已完成（发布源码可执行范围） | YOLACT++→COCA→VisTR、30 秒四视角 VisTR/DLC、900 帧 3D 已真实运行；官方身份修正规则 27,000 帧精确复现，缺失 `.pyd` 源码单列阻塞 |
+| Mapper 官方流程 | 已完成（Python迁移） | 完整 23,868,000 个 DTAK 值已重算并通过官方矩阵；11,934 模块 UMAP/聚类/图谱已重算；服务器无 MATLAB 的原样执行限制单列阻塞 |
+| 独立 Linux Python 工程 | 已完成（公开数据验收） | 分层包覆盖训练、鲁棒3D、身份和全部行为阶段；GPU、断点、多格式输出及12阶段32个图片/视频已实测；自有数据实跑按用户要求暂缓 |
 
 状态只在真实命令和产物验证后更新，不以空文件或占位结果标记成功。
 
@@ -1147,6 +1147,79 @@ schema v3上线时没有自动升级旧外部任务：完整900帧任务首次re
 /mnt/nas/rat_analyze/SBeA/logs/run_full_python_regression_multi_animal_20260717.status
 ```
 
+### Python分层工程和逐阶段可视化验收
+
+原统一入口约1,200行且把所有stage编排放在 `scripts/run_pipeline.py`。现保留该文件为
+20余行薄CLI，实际代码分到：
+
+```text
+sbea_linux/pipeline/runner.py
+sbea_linux/pipeline/runtime.py
+sbea_linux/pipeline/stages/inference.py
+sbea_linux/pipeline/stages/training.py
+sbea_linux/pipeline/stages/behavior.py
+sbea_linux/visualization/common.py
+sbea_linux/visualization/stage_visualizers.py
+sbea_linux/visualization/validation.py
+```
+
+新增 `visualization.enabled/required/max_video_frames/video_fps/sample_count` 配置契约。
+`required=true` 时，每个数值阶段后立即生成并检查可视化；空文件、坏编码或无媒体声明
+都会让流水线非零退出。训练数据、训练模型、推理、3D和行为算法分别放在对应模块，
+新增代码和阶段函数均有中文职责注释。工程结构说明与完整自定义数据教程：
+
+```text
+docs/PYTHON_PROJECT_ARCHITECTURE.md
+docs/CUSTOM_DATA_END_TO_END.md
+configs/custom_dataset.example.yaml
+```
+
+先在既有公开900帧结果上运行 `visualize_pipeline.py --stages all --force`，12阶段生成
+32个可视化文件：22张图片、10个视频。四路分割和四路姿态视频均为300帧、
+1288×964；重建和身份3D视频均为300帧、960×720。独立验证器逐张打开图片并实际
+解码视频首/中/末帧；最小文件52,358 bytes，全部非空且非纯色，状态0。人工打开同步
+相关曲线、3D轨迹、L1三模态UMAP/时间轴、6簇行为图谱后均可读。3D图还直接暴露
+frame196→197的临时重建列跳跃367.41；继续核对确认它对应跨视角mapping切换，最终
+身份修正3D的最大中心跳跃为43.08、最大关键点跳跃180.82，未把异常藏在数据文件里。
+
+随后用全新配置和输出目录从零执行公开rec11后半链十阶段，阶段数值输出和自动可视化
+全部状态0；再为只读外部分割/姿态补四路叠加视频，12阶段独立媒体验收通过：
+
+```text
+configs/official_rec11_30s_external_full_python_visual.yaml
+/mnt/nas/rat_analyze/SBeA/outputs/regression/unified_rec11_30s_external_full_python_visual_v1/
+/mnt/nas/rat_analyze/SBeA/logs/full_python_visual_v1_20260717.log
+/mnt/nas/rat_analyze/SBeA/logs/full_python_visual_v1_20260717.pid
+/mnt/nas/rat_analyze/SBeA/logs/full_python_visual_v1_20260717.status
+```
+
+独立数值validator确认900帧、4相机、2动物、16关键点，平均/P95重投影
+`11.905/31.448 px`，身份切换8帧，EfficientNet使用`cuda:0 / RTX 4090 D`、峰值显存
+822,727,168 bytes，ACA使用`cuda:0`，79个L2段、6个行为簇、7条边；四类MAT与NPZ
+最大差全部0。12阶段媒体validator为32文件（22图/10视频），最小文件52,419 bytes。
+同一入口resume同时校验数值和可视化manifest，用时0.45秒。
+
+负例测试也已执行：`test_visualization_contract.py` 确认正常渐变图通过，空白常量图、
+manifest路径逃逸和缺少必需stage均明确返回失败；`test_config_validation.py` 确认
+required但disabled、零预览帧和未知可视化键均在模型启动前拒绝。
+
+四类公开训练冒烟结果也补齐了可视化并独立验收：YOLACT数据集/模型4张图，
+YOLACT伪标签+COCA+VisTR共5张图和1个视频，ReID manifest/模型4张图，DLC工程/模型
+4张图。数据阶段使用真实样本拼图，ReID图明确显示train/val、A1/A2和四视角拼接输入；
+模型阶段从实际`history/training_summary/learning_stats.csv`绘制loss、accuracy或学习率。
+冒烟训练只有一个真实迭代时只画单点并标注`1 recorded steps`，没有插值伪造收敛曲线。
+四个独立validator均状态0，最小媒体文件分别为54,764、75,260、51,451和54,959 bytes。
+
+最终总回归已扩展到24份YAML、全部包/脚本语法、配置与可视化负例、公开数值基线、
+12阶段推理/行为媒体、9个训练阶段媒体、四类训练resume、外部输入内容指纹、三鼠夹具
+和CUDA ACA。回归末尾再次输出`FULL_EXTERNAL_INPUTS_REGRESSION_OK`且状态0：
+
+```text
+/mnt/nas/rat_analyze/SBeA/logs/run_full_python_regression_visual_v2_20260717.log
+/mnt/nas/rat_analyze/SBeA/logs/run_full_python_regression_visual_v2_20260717.pid
+/mnt/nas/rat_analyze/SBeA/logs/run_full_python_regression_visual_v2_20260717.status
+```
+
 - 环境检查：`/mnt/nas/rat_analyze/SBeA/logs/environment_check_*.log`
 - 下载日志：`/mnt/nas/rat_analyze/SBeA/logs/download_*.log`
 - 长任务：tmux 会话名、日志、PID/命令和输出目录均追加记录到本文档。
@@ -1156,5 +1229,5 @@ schema v3上线时没有自动升级旧外部任务：完整900帧任务首次re
 
 1. 官方 Tracker 的部分编排、COCA 和 3D 函数缺少 Python 源码，仅提供 Windows `.pyd`；已分别记录契约并迁移，不宣称二进制逐语句等价。
 2. 服务器无 MATLAB，官方 Mapper 不能原样执行；公开 `.m` 算法已用官方中间结果逐项对照迁移。
-3. 当前没有用户自有多视角视频与标定，尚不能做用户数据级精度验收。
+3. 当前没有用户自有多视角视频与标定；按用户当前要求，自有数据实跑不属于本轮验收，已提供从采集、标注、四类训练、独立验证、批量推理到行为聚类/语义复核的完整教程。
 4. rec11 的12帧作者/模型差异已定位为作者 CSV 的两段短翻转，模型概率和3D连续性均支持不翻转；但缺少外部可见身份真值，因此 temporal Viterbi 参数仍需在用户的人工身份验证片段上确定，不能用 rec11 作者CSV自证精度。

@@ -1,5 +1,10 @@
 # 自定义多视角老鼠数据接入指南
 
+> 完整的“采集 → 标注 → 四类模型训练 → 独立验证 → 批量推理 → DTAK/ACA →
+> 行为聚类和图谱”操作手册见 `docs/CUSTOM_DATA_END_TO_END.md`；Python 包分层和
+> 每阶段可视化契约见 `docs/PYTHON_PROJECT_ARCHITECTURE.md`。本文继续保留参数级
+> 细节和已经完成的复现实测记录。
+
 当前配置模板见 `configs/custom_dataset.example.yaml`。先复制为独立配置，不要直接改模板：
 
 ```bash

@@ -16,8 +16,8 @@ while IFS= read -r config; do
     --validate-only --skip-input-existence-check >/dev/null
   config_count=$((config_count + 1))
 done < <(find configs -maxdepth 1 -type f -name '*.yaml' | sort)
-if [[ "$config_count" -ne 23 ]]; then
-  echo "expected 23 YAML configs, found $config_count" >&2
+if [[ "$config_count" -ne 24 ]]; then
+  echo "expected 24 YAML configs, found $config_count" >&2
   exit 1
 fi
 echo "CONFIG_VALIDATION_COUNT=$config_count"
@@ -27,6 +27,7 @@ find scripts -maxdepth 1 -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 
 "$PY" scripts/test_identity_correction.py
 "$PY" scripts/test_config_validation.py
+"$PY" scripts/test_visualization_contract.py
 "$PY" scripts/test_coca.py
 "$PY" scripts/test_coca_splits.py
 "$PY" scripts/test_opencv_calibration.py
@@ -116,6 +117,35 @@ full900="$DATA/outputs/regression/unified_rec11_30s_external_full_python_robust4
   --output "$full900/full_python_validation.json"
 "$PY" scripts/validate_unified_behavior_run.py \
   --output-dir "$full900" --expected-frames 900 --expected-l2-clusters 4
+
+visual900="$DATA/outputs/regression/unified_rec11_30s_external_full_python_visual_v1"
+"$PY" scripts/validate_full_python_run.py \
+  --config configs/official_rec11_30s_external_full_python_visual.yaml \
+  --output-dir "$visual900" --expected-frames 900 \
+  --expected-triangulation-mode robust_subset --expected-device cuda:0 \
+  --output "$visual900/full_validation.json"
+"$PY" scripts/validate_visual_outputs.py \
+  --output-dir "$visual900" \
+  --required-stages preflight,sync_check,segmentation,pose2d,reconstruction,identity,quality_report,social_features,behavior_l1,behavior_l2_init,behavior_l2_aca,behavior_map \
+  --output-json "$visual900/visual_validation.json"
+
+# 四类训练冒烟结果也必须经过统一入口的resume检查和独立媒体验收。
+"$PY" scripts/run_pipeline.py --config configs/official_yolact_training_smoke.yaml --device cuda:0
+"$PY" scripts/run_pipeline.py --config configs/official_rec11_9frames_coca_training.yaml --device cuda:0
+"$PY" scripts/run_pipeline.py --config configs/official_reid_training_smoke.yaml --device cuda:0
+"$PY" scripts/run_pipeline.py --config configs/official_dlc_training_smoke.yaml --device cuda:0
+"$PY" scripts/validate_visual_outputs.py \
+  --output-dir "$DATA/outputs/regression/unified_yolact_training_smoke" \
+  --required-stages yolact_dataset,yolact_train
+"$PY" scripts/validate_visual_outputs.py \
+  --output-dir "$DATA/outputs/regression/unified_rec11_9frames_coca_training" \
+  --required-stages yolact_pseudo,coca_dataset,vistr_train
+"$PY" scripts/validate_visual_outputs.py \
+  --output-dir "$DATA/outputs/regression/unified_reid_training_smoke" \
+  --required-stages reid_manifest,reid_train
+"$PY" scripts/validate_visual_outputs.py \
+  --output-dir "$DATA/outputs/regression/unified_dlc_training_step1_smoke" \
+  --required-stages dlc_dataset,dlc_train
 
 "$PY" scripts/run_pipeline.py \
   --config configs/official_rec11_9frames_external_pose_reconstruction.yaml --device cuda:0

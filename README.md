@@ -2,6 +2,25 @@
 The release version of SBeA.  
 Linked paper: [Multi-animal 3D social pose estimation, identification and behaviour embedding with a few-shot learning framework](https://www.nature.com/articles/s42256-023-00776-5)  
 
+## Linux/Python工程入口（本仓库复现扩展）
+
+官方源码和Windows/MATLAB基线保留不动；Linux下的配置化Python工程位于
+`sbea_linux/`，统一命令为：
+
+```bash
+python scripts/run_pipeline.py \
+  --config configs/custom_dataset.yaml \
+  --device cuda:0
+```
+
+每个阶段同时输出数值文件和可直接查看的PNG/MP4，并支持GPU、断点续跑、内容指纹、
+多session批处理、训练和独立媒体验收。开始使用前请依次阅读：
+
+- `docs/PYTHON_PROJECT_ARCHITECTURE.md`：代码分层、目录和阶段契约；
+- `docs/CUSTOM_DATA_END_TO_END.md`：从采集、标注、训练、验证到行为聚类的完整教程；
+- `configs/custom_dataset.example.yaml`：全部自定义数据字段模板；
+- `docs/SBEA_REPRODUCTION.md`：公开数据实跑命令、指标、错误和阻塞记录。
+
 For the single animal usage, please jump to [Behavior Atlas](https://github.com/huangkang314/Behavior-Atlas), and the related paper is [A hierarchical 3D-motion learning framework for animal spontaneous behavior mapping](https://www.nature.com/articles/s41467-021-22970-y)    
 ## Highlight: commercial versions of SBeA  
 1. [3D-AI social-pro, from Bayone Scientific](https://community.behavioratlas.cn/t/topic/477)  

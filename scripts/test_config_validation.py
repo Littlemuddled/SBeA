@@ -44,6 +44,39 @@ def main() -> int:
     expected = "Unknown identity keys: temporal_candidate_limit"
     if message != expected:
         raise AssertionError(f"Unexpected validation message: {message!r}")
+
+    # 可视化已经成为阶段完成契约，配置层必须在模型启动前拒绝自相矛盾或
+    # 拼写错误的设置，不能等跑完几小时后才发现没有任何可读输出。
+    visualization_cases = [
+        (
+            {"enabled": False, "required": True},
+            "visualization.required=true requires visualization.enabled=true",
+        ),
+        (
+            {"enabled": True, "required": True, "max_video_frames": 0},
+            "visualization.max_video_frames must be positive",
+        ),
+        (
+            {"enabled": True, "required": True, "preview_frames": 30},
+            "Unknown visualization keys: preview_frames",
+        ),
+    ]
+    for index, (visualization, expected_error) in enumerate(visualization_cases):
+        invalid = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+        invalid["visualization"] = visualization
+        with tempfile.TemporaryDirectory(prefix="sbea-visual-config-") as temporary:
+            path = Path(temporary) / f"invalid_visualization_{index}.yaml"
+            path.write_text(yaml.safe_dump(invalid, sort_keys=False), encoding="utf-8")
+            try:
+                load_config(path, check_inputs=False)
+            except ConfigurationError as error:
+                actual_error = str(error)
+            else:
+                raise AssertionError(f"Invalid visualization case {index} was accepted")
+        if actual_error != expected_error:
+            raise AssertionError(
+                f"Visualization case {index}: {actual_error!r} != {expected_error!r}"
+            )
     bypass = subprocess.run(
         [
             sys.executable, str(ROOT / "scripts" / "run_pipeline.py"),
@@ -58,6 +91,7 @@ def main() -> int:
         "success": True,
         "valid_config_accepted": True,
         "unknown_identity_key_rejected": True,
+        "visualization_contract_cases_rejected": len(visualization_cases),
         "unsafe_input_check_bypass_rejected": True,
         "message": message,
     }))

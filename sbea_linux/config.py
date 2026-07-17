@@ -73,6 +73,36 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
     if not output_dir.is_absolute() or not cache_dir.is_absolute():
         raise ConfigurationError("project output_dir and cache_dir must be absolute paths")
 
+    # 可视化是工程验收契约的一部分，而不是运行结束后可有可无的脚本。
+    # required=true 时禁止关闭 enabled，避免配置表面通过但没有任何人可读产物。
+    visualization = raw.get("visualization", {})
+    if not isinstance(visualization, dict):
+        raise ConfigurationError("config.visualization must be a mapping")
+    _reject_unknown_keys(
+        visualization,
+        {
+            "enabled",
+            "required",
+            "max_video_frames",
+            "video_fps",
+            "sample_count",
+            "draw_low_confidence",
+        },
+        "visualization",
+    )
+    visualization_enabled = bool(visualization.get("enabled", True))
+    visualization_required = bool(visualization.get("required", True))
+    if visualization_required and not visualization_enabled:
+        raise ConfigurationError(
+            "visualization.required=true requires visualization.enabled=true"
+        )
+    if int(visualization.get("max_video_frames", 300)) < 1:
+        raise ConfigurationError("visualization.max_video_frames must be positive")
+    if float(visualization.get("video_fps", 30.0)) <= 0:
+        raise ConfigurationError("visualization.video_fps must be positive")
+    if int(visualization.get("sample_count", 12)) < 1:
+        raise ConfigurationError("visualization.sample_count must be positive")
+
     external_inputs = raw.get("inputs", {})
     if not isinstance(external_inputs, dict):
         raise ConfigurationError("config.inputs must be a mapping")

@@ -13,7 +13,18 @@ inputs:
   reconstruction_npz: null
 
 pipeline:
-  stages: [preflight, sync_check, segmentation, pose2d, reconstruction, identity, quality_report]
+  # 正式推理的完整链路；初次接入请用 --stages 分段执行，不要删除这里的最终目标。
+  stages: [preflight, sync_check, segmentation, pose2d, reconstruction, identity, quality_report, social_features, behavior_l1, behavior_l2_init, behavior_l2_aca, behavior_map]
+
+# 每个成功阶段都必须至少产生一张可直接查看的图片或一个视频。
+visualization:
+  enabled: true
+  required: true
+  # 只限制预览视频长度，不会截断数值推理结果。
+  max_video_frames: 300
+  video_fps: 30.0
+  sample_count: 12
+  draw_low_confidence: false
 
 dataset:
   fps: 30.0
