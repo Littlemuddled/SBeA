@@ -3,13 +3,13 @@ requires = ["setuptools==65.5.0", "wheel==0.37.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sbea-linux"
-version = "0.2.0"
-description = "Linux-native, configuration-driven reproduction of the SBeA pipeline"
+name = "sbea"
+version = "0.3.0"
+description = "Configuration-driven multi-view 3D pose and social behavior analysis"
 readme = "README.md"
 requires-python = ">=3.9,<3.10"
-license = {text = "GPL-3.0-only"}
-authors = [{name = "SBeA reproduction contributors"}]
+license = {file = "LICENSE"}
+authors = [{name = "SBeA contributors"}]
 keywords = ["computer-vision", "multi-animal", "3d-pose", "behavior-analysis"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -38,22 +38,20 @@ dependencies = [
   "zstandard==0.23.0",
 ]
 
-[project.urls]
-Repository = "https://github.com/YNCris/SBeA_release"
-
 [project.scripts]
-sbea = "sbea_linux.pipeline.runner:main"
-sbea-batch = "sbea_linux.cli.batch:main"
-sbea-visualize = "sbea_linux.cli.visualize:main"
-sbea-validate-visuals = "sbea_linux.cli.validate_visuals:main"
-sbea-behavior-stability = "sbea_linux.evaluation.behavior_stability_cli:main"
-sbea-behavior-consensus = "sbea_linux.behavior.consensus_cli:main"
-sbea-pairr24m-purity = "sbea_linux.evaluation.pairr24m_purity_cli:main"
-sbea-reid-select = "sbea_linux.evaluation.reid_custom_selection_cli:main"
+sbea = "sbea.pipeline.runner:main"
+sbea-batch = "sbea.cli.batch:main"
+sbea-visualize = "sbea.cli.visualize:main"
+sbea-validate-visuals = "sbea.cli.validate_visuals:main"
+sbea-check-environment = "sbea.cli.check_environment:main"
+sbea-export-behavior-review = "sbea.visualization.behavior_review:main"
+sbea-behavior-stability = "sbea.evaluation.behavior_stability_cli:main"
+sbea-behavior-consensus = "sbea.behavior.consensus_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["sbea_linux*"]
+include = ["sbea*"]
+exclude = ["training*", "tests*", "local*"]
 
 [tool.setuptools]
 include-package-data = false

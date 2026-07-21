@@ -58,14 +58,13 @@ java_pid*.hprof
 *.mat
 
 # ─── Compiled extensions ─────────────────────────────────
-# Official .pyd/.so under SBeA_tracker/ are already tracked as released
-# binaries; .gitignore never removes already-tracked files.
-# These rules only catch stray build outputs in the Python project.
-sbea_linux/build/
-scripts/build/
+*.so
+*.pyd
+sbea/**/build/
+training/**/build/
 
 # ─── Local scratch ───────────────────────────────────────
 *.tmp
 *.bak
 *.orig
-local/
+/local/

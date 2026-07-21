@@ -136,7 +136,7 @@ identity:
   # Must exactly match the output-node order used to train models.identity.
   class_names: [mouse_01, mouse_02]
   # Geometry-aware decoding; tune these values on identity-labelled validation clips.
-  # Use official_forward_fill only when reproducing the released corrpredid semantics.
+  # forward_fill 适用于遮挡帧直接继承上一帧身份的简单策略。
   correction: temporal_viterbi
   temporal_motion_scale: 50.0
   temporal_motion_weight: 0.5
@@ -190,13 +190,13 @@ training:
   frame_start: 0
   frame_count: 900
   yolact:
-    checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/yolact/yolact_plus_resnet50_2941_100000.pth
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/yolact_resnet50.pth
     threshold: 0.05
     # Prefer a manually reviewed RLE JSON. Null uses yolact_pseudo/all_self_mask.json.
     labels_json: /mnt/nas/rat_analyze/SBeA/data/yolact/my_mice-reviewed-masks.json
     labels_mask_start_frame: 0
     training_fraction: 0.8
-    training_initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/yolact/yolact_plus_resnet50_2941_100000.pth
+    training_initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/yolact_resnet50.pth
     training_resume_checkpoint: null
     iterations: 100000
     batch_size: 8
@@ -225,10 +225,10 @@ training:
     random_seed: 42
   vistr:
     # 统一训练入口会用dataset.animal_count设置每帧query和matcher数量；若不是2，
-    # 从作者任务权重迁移时只重置query embedding，必须训练新checkpoint后才能推理。
-    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/vistr/checkpoint0014.pth
+    # 动物数变化时会重置 query embedding，必须重新训练后才能用于推理。
+    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/vistr.pth
     resume_checkpoint: null
-    # 发布训练预算为30轮；所有epoch断点只在valid选模，test最后只评价一次。
+    # 默认训练预算为30轮；所有 epoch 断点只在 valid 选模，test 最后只评价一次。
     epochs: 30
     batch_size: 1
     workers: 8
@@ -276,12 +276,12 @@ training:
           front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
           left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
           right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-    # 作者未公开完整身份训练视频；用户自己的动物必须重新采集，不能复用作者分类头。
+    # 每一批新动物都必须重新采集身份训练视频，不能复用其他动物的分类头。
     initial_checkpoint: null
     resume_checkpoint: null
     imagenet_checkpoint: /mnt/nas/rat_analyze/SBeA/models/backbones/efficientnet-b4-6ed6700e.pth
     random_model_initialization: false
-    # 作者训练CSV有60轮直接证据。候选超参数必须只用独立valid选择，test不得参与调参。
+    # 候选超参数必须只用独立 valid 选择，test 不得参与调参。
     epochs: 60
     batch_size: 64
     workers: 8
@@ -297,7 +297,7 @@ training:
     backbone_learning_rate: 0.00001
     weight_decay: 0.0001
     label_smoothing: 0.1
-    # 四视角按固定顺序拼接，水平翻转会交换相机布局，因此忠实修复基线必须关闭。
+    # 四视角按固定顺序拼接，水平翻转会交换相机布局，因此默认关闭。
     horizontal_flip: false
     random_seed: 20260719
     freeze_backbone: false
@@ -308,7 +308,7 @@ training:
     scorer: annotator
     crop_size: 320
     training_fraction: 0.8
-    # 自有标注从DLC标准ImageNet ResNet-50骨干开始；若要迁移作者16点模型，应单独建立
+    # 自有标注从 DLC 标准 ImageNet ResNet-50 骨干开始；若要微调已有16点模型，应单独建立
     # 实验配置并改用initial_checkpoint_prefix，不能同时开启两个初始化来源。
     initial_checkpoint_prefix: null
     resume_checkpoint_prefix: null
@@ -353,7 +353,7 @@ behavior:
     batch_length: 9000
     random_seed: 1234
   l2:
-    # Official long-record baseline. Reduce only for an explicitly labelled short-window run.
+    # 长录像建议使用足够的批长度；只有明确标注的短窗口实验才可调小。
     cluster_count: 20
     minimum_length: 3
     maximum_length: 12
