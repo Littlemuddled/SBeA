@@ -8,6 +8,7 @@ successful environment status.
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import os
@@ -27,6 +28,10 @@ REQUIRED_IMPORTS = {
     "torchvision": "torchvision",
     "tensorflow": "tensorflow",
     "deeplabcut": "deeplabcut",
+    "networkx": "networkx",
+    "pycocotools": "pycocotools",
+    "umap": "umap",
+    "sbea_linux": "sbea_linux",
 }
 
 
@@ -34,7 +39,15 @@ def emit(name: str, ok: bool, **details: object) -> None:
     print(json.dumps({"check": name, "ok": ok, **details}, ensure_ascii=False))
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """提供标准CLI帮助；环境诊断本身不允许用参数跳过必检项。"""
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parse_args(argv)
     tensorflow_library_dirs = [
         Path(sys.prefix) / "lib",
         Path(sys.prefix)
@@ -123,11 +136,44 @@ def main() -> int:
 
     repo = Path(__file__).resolve().parents[1]
     tracker = repo / "SBeA_tracker" / "SBeA-Windows-main"
-    sys.path.insert(0, str(tracker))
+    vistr_root = tracker / "SocialBehaviorAtlas" / "train_utils" / "vistr"
+    try:
+        # 发布版__init__依赖未公开GUI/workspace模块；Linux主链使用与训练、评价相同的
+        # 命名空间bootstrap，只探测公开核心源码，不能把GUI缺失误报成模型源码缺失。
+        from sbea_linux.evaluation.vistr import register_release_namespaces
+        from sbea_linux.evaluation.yolact import register_yolact
+
+        register_release_namespaces(tracker, vistr_root)
+        register_yolact(repo)
+        emit(
+            "official_namespace_bootstrap",
+            True,
+            tracker=str(tracker),
+            vistr_root=str(vistr_root),
+        )
+    except Exception as exc:
+        failures.append("official_namespace_bootstrap")
+        emit(
+            "official_namespace_bootstrap",
+            False,
+            error=repr(exc),
+            traceback=traceback.format_exc(),
+        )
+    vistr_main_script = vistr_root / "main.py"
+    vistr_main_exists = vistr_main_script.is_file() and vistr_main_script.stat().st_size > 0
+    emit(
+        "vistr_main_script",
+        vistr_main_exists,
+        file=str(vistr_main_script),
+        execution_mode="script_entry_not_package_import",
+    )
+    if not vistr_main_exists:
+        failures.append("vistr_main_script")
     for label, module_name in {
         "project_package": "SocialBehaviorAtlas",
         "vistr_dcn": "_C",
-        "vistr_main": "SocialBehaviorAtlas.train_utils.vistr.main",
+        "vistr_models": "SocialBehaviorAtlas.train_utils.vistr.models",
+        "vistr_engine": "SocialBehaviorAtlas.train_utils.vistr.engine",
         "yolact_model": "SocialBehaviorAtlas.train_utils.yolact.yolact",
     }.items():
         try:

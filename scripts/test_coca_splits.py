@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.generate_coca_vis_dataset import split_indices
+from sbea_linux.data_tools.coca_sources import split_indices
 
 
 def main() -> int:

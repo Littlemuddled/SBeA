@@ -10,13 +10,13 @@ from typing import Any
 
 from sbea_linux.config import ConfigurationError, PipelineConfig
 from sbea_linux.pipeline.runtime import (
-    PROJECT_ROOT as ROOT,
     atomic_json,
     checked_output_files,
     checked_summary,
     requested_frame_count,
     run_command,
 )
+from sbea_linux.provenance import fingerprint_file
 
 def social_selection(config: PipelineConfig) -> list[int]:
     """把按关键点名称配置的 xyz 选择转换为官方展平坐标掩码。"""
@@ -71,7 +71,7 @@ def run_social_features(config: PipelineConfig, resume: bool) -> None:
     social = behavior["social_features"]
     command = [
         sys.executable,
-        str(ROOT / "scripts" / "build_social_features.py"),
+        "-m", "sbea_linux.behavior.social_features_cli",
         "--id3d", str(id3d),
         "--output-dir", str(stage_root),
         "--fps", str(config.raw["dataset"]["fps"]),
@@ -124,7 +124,7 @@ def run_behavior_l1(config: PipelineConfig, resume: bool) -> None:
         raise RuntimeError(f"Missing non-empty social feature input: {source}")
     command = [
         sys.executable,
-        str(ROOT / "scripts" / "decompose_behavior_l1.py"),
+        "-m", "sbea_linux.behavior.level1_cli",
         "--social-features", str(source),
         "--output-dir", str(stage_root),
         "--neighbors", str(parameters["neighbors"]),
@@ -166,7 +166,7 @@ def run_behavior_l2_init(config: PipelineConfig, resume: bool) -> None:
         raise RuntimeError(f"Missing behavior L1 input: {l1_root}")
     command = [
         sys.executable,
-        str(ROOT / "scripts" / "initialize_behavior_l2.py"),
+        "-m", "sbea_linux.behavior.level2_initialization_cli",
         "--l1-dir", str(l1_root),
         "--output-dir", str(stage_root),
         "--cluster-count", str(parameters["cluster_count"]),
@@ -208,7 +208,7 @@ def run_behavior_l2_aca(config: PipelineConfig, device: str, resume: bool) -> No
     initial_root = config.output_dir / "stages" / "behavior_l2_init"
     command = [
         sys.executable,
-        str(ROOT / "scripts" / "refine_behavior_l2_aca.py"),
+        "-m", "sbea_linux.behavior.level2_aca_cli",
         "--l1-dir", str(l1_root),
         "--initial-dir", str(initial_root),
         "--output-dir", str(stage_root),
@@ -248,7 +248,7 @@ def run_behavior_map(config: PipelineConfig, resume: bool) -> None:
         raise RuntimeError("Behavior map requires social_features.npz and converged l2_segments.csv")
     command = [
         sys.executable,
-        str(ROOT / "scripts" / "map_behavior_from_l2.py"),
+        "-m", "sbea_linux.behavior.atlas_cli",
         "--social-features", str(social),
         "--l2-segments", str(segments),
         "--output-dir", str(stage_root),
@@ -269,3 +269,157 @@ def run_behavior_map(config: PipelineConfig, resume: bool) -> None:
         raise RuntimeError("Behavior mapping produced no clusters")
     atomic_json(status_path, {"success": True, "started_at": started,
                               "finished_at": time.time(), "summary": str(summary_path)})
+
+
+def _valid_behavior_map_member(
+    root: Path,
+    *,
+    seed: int,
+    social_features: Path,
+    l2_segments: Path,
+    expected_frames: int | None,
+) -> bool:
+    """严格检查一个单seed图谱，供中断后的成员级续跑使用。"""
+
+    try:
+        expected: dict[str, Any] = {"nan_count": 0}
+        if expected_frames is not None:
+            expected["frame_count"] = expected_frames
+        summary = checked_summary(root / "behavior_summary.json", expected)
+        if summary.get("parameters", {}).get("random_seed") != seed:
+            return False
+        fingerprints = summary.get("input_fingerprints")
+        if not isinstance(fingerprints, dict):
+            return False
+        # 不只比较路径：同名社会特征或L2文件被覆盖后必须重算该成员。
+        for name, source in (
+            ("social_features", social_features),
+            ("l2_segments", l2_segments),
+        ):
+            recorded = fingerprints.get(name)
+            current = fingerprint_file(source)
+            if not isinstance(recorded, dict) or any(
+                recorded.get(key) != current.get(key)
+                for key in ("size_bytes", "sha256")
+            ):
+                return False
+        checked_output_files(root, summary)
+        return int(summary.get("cluster_count", 0)) >= 1
+    except (ConfigurationError, RuntimeError, OSError, ValueError, KeyError):
+        return False
+
+
+def run_behavior_consensus(config: PipelineConfig, resume: bool) -> None:
+    """重复官方Mapper的单seed流程，再构建确定性的共聚类行为图谱。"""
+
+    parameters = behavior_parameters(config, "consensus")
+    mapping = behavior_parameters(config, "map")
+    stage_root = config.output_dir / "stages" / "behavior_consensus"
+    status_path = stage_root / "status.json"
+    summary_path = stage_root / "behavior_consensus_summary.json"
+    maximum = requested_frame_count(config)
+    expected: dict[str, Any] = {"success": True, "quality_passed": True}
+    if maximum is not None:
+        expected["frame_count"] = maximum
+    if resume and status_path.is_file():
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+        if status.get("success") is True:
+            summary = checked_summary(summary_path, expected)
+            checked_output_files(stage_root, summary)
+            print("resume: validated behavior_consensus outputs")
+            return
+
+    social = config.output_dir / "stages" / "social_features" / "social_features.npz"
+    segments = config.output_dir / "stages" / "behavior_l2_aca" / "l2_segments.csv"
+    base_root = config.output_dir / "stages" / "behavior_map"
+    if not social.is_file() or not segments.is_file():
+        raise RuntimeError(
+            "Behavior consensus requires social_features.npz and converged l2_segments.csv"
+        )
+    base_seed = int(mapping["random_seed"])
+    if not _valid_behavior_map_member(
+        base_root,
+        seed=base_seed,
+        social_features=social,
+        l2_segments=segments,
+        expected_frames=maximum,
+    ):
+        raise RuntimeError(
+            "behavior_map基线缺少内容指纹或输出不完整，请先用当前版本重新运行该阶段"
+        )
+
+    seeds = [int(value) for value in parameters["seeds"]]
+    member_roots: list[Path] = []
+    for seed in seeds:
+        if seed == base_seed:
+            member_roots.append(base_root)
+            continue
+        member_root = stage_root / "members" / f"seed_{seed}"
+        if not (
+            resume
+            and _valid_behavior_map_member(
+                member_root,
+                seed=seed,
+                social_features=social,
+                l2_segments=segments,
+                expected_frames=maximum,
+            )
+        ):
+            command = [
+                sys.executable,
+                "-m", "sbea_linux.behavior.atlas_cli",
+                "--social-features", str(social),
+                "--l2-segments", str(segments),
+                "--output-dir", str(member_root),
+                "--random-seed", str(seed),
+                "--frame-neighbors", str(mapping["frame_neighbors"]),
+                "--module-neighbors", str(mapping["module_neighbors"]),
+                "--umap-min-dist", str(mapping["umap_min_dist"]),
+                "--dtak-sigma", str(mapping["dtak_sigma"]),
+                "--density-precision", str(mapping["density_precision"]),
+                "--density-sigma", str(mapping["density_sigma"]),
+                "--parameter-scope", f"{mapping['parameter_scope']}; consensus member seed={seed}",
+            ]
+            run_command(command, stage_root / "logs" / f"member_seed_{seed}.log")
+            if not _valid_behavior_map_member(
+                member_root,
+                seed=seed,
+                social_features=social,
+                l2_segments=segments,
+                expected_frames=maximum,
+            ):
+                raise RuntimeError(f"共识成员seed={seed}运行后仍未通过输出契约")
+        else:
+            print(f"resume: validated behavior consensus member seed={seed}")
+        member_roots.append(member_root)
+
+    command = [sys.executable, "-m", "sbea_linux.behavior.consensus_cli"]
+    for root in member_roots:
+        command.extend(["--map-root", str(root)])
+    command.extend(
+        [
+            "--output-dir", str(stage_root),
+            "--embedding-seed", str(parameters["embedding_seed"]),
+            "--embedding-neighbors", str(parameters["embedding_neighbors"]),
+            "--embedding-min-dist", str(parameters["embedding_min_dist"]),
+            "--maximum-modules", str(parameters["maximum_modules"]),
+            "--minimum-mean-member-ari", str(parameters["minimum_mean_member_ari"]),
+            "--minimum-leave-one-out-ari", str(parameters["minimum_leave_one_out_ari"]),
+        ]
+    )
+    if parameters.get("cluster_count") is not None:
+        command.extend(["--cluster-count", str(parameters["cluster_count"])])
+    started = time.time()
+    run_command(command, stage_root / "logs" / "behavior_consensus.log")
+    summary = checked_summary(summary_path, expected)
+    checked_output_files(stage_root, summary)
+    atomic_json(
+        status_path,
+        {
+            "success": True,
+            "started_at": started,
+            "finished_at": time.time(),
+            "summary": str(summary_path),
+            "member_roots": [str(root) for root in member_roots],
+        },
+    )

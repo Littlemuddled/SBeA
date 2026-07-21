@@ -273,9 +273,14 @@ def main() -> int:
     )
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    prefixed_predid_name = f"{args.output_stem}-predid.csv"
+    prefixed_corrpredid_name = f"{args.output_stem}-corrpredid.csv"
     write_identity_csv(args.output_dir / "predid.csv", restricted_ids)
     write_identity_csv(args.output_dir / "allclass-predid.csv", raw_ids)
     write_identity_csv(args.output_dir / "corrpredid.csv", corrected_ids)
+    # 兼容文件便于旧脚本读取；带stem文件满足批量任务中可追溯、不会互相混淆的命名契约。
+    write_identity_csv(args.output_dir / prefixed_predid_name, restricted_ids)
+    write_identity_csv(args.output_dir / prefixed_corrpredid_name, corrected_ids)
     np.savez_compressed(
         args.output_dir / "identity_predictions.npz",
         probabilities=probabilities,
@@ -374,6 +379,8 @@ def main() -> int:
             "predid.csv",
             "allclass-predid.csv",
             "corrpredid.csv",
+            prefixed_predid_name,
+            prefixed_corrpredid_name,
             "identity_predictions.npz",
             id3d_name,
         ],

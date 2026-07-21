@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools==65.5.0", "wheel==0.37.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sbea-linux"
+version = "0.2.0"
+description = "Linux-native, configuration-driven reproduction of the SBeA pipeline"
+readme = "README.md"
+requires-python = ">=3.9,<3.10"
+license = {text = "GPL-3.0-only"}
+authors = [{name = "SBeA reproduction contributors"}]
+keywords = ["computer-vision", "multi-animal", "3d-pose", "behavior-analysis"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: GPU :: NVIDIA CUDA",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Programming Language :: Python :: 3.9",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "numpy==1.23.4",
+  "scipy==1.9.3",
+  "pandas==1.5.1",
+  "h5py==3.7.0",
+  "matplotlib==3.6.1",
+  "scikit-learn==1.1.3",
+  "scikit-image==0.19.3",
+  "numba==0.56.3",
+  "PyYAML==6.0",
+  "opencv-contrib-python==4.7.0.72",
+  "pycocotools==2.0.11",
+  "networkx==3.2.1",
+  "umap-learn==0.5.3",
+  "requests==2.32.5",
+  "remotezip==0.12.3",
+  "inflate64==1.0.4",
+  "zstandard==0.23.0",
+]
+
+[project.urls]
+Repository = "https://github.com/YNCris/SBeA_release"
+
+[project.scripts]
+sbea = "sbea_linux.pipeline.runner:main"
+sbea-batch = "sbea_linux.cli.batch:main"
+sbea-visualize = "sbea_linux.cli.visualize:main"
+sbea-validate-visuals = "sbea_linux.cli.validate_visuals:main"
+sbea-behavior-stability = "sbea_linux.evaluation.behavior_stability_cli:main"
+sbea-behavior-consensus = "sbea_linux.behavior.consensus_cli:main"
+sbea-pairr24m-purity = "sbea_linux.evaluation.pairr24m_purity_cli:main"
+sbea-reid-select = "sbea_linux.evaluation.reid_custom_selection_cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sbea_linux*"]
+
+[tool.setuptools]
+include-package-data = false

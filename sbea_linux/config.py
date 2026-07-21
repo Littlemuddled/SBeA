@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,30 @@ import yaml
 
 class ConfigurationError(ValueError):
     pass
+
+
+def _validate_initialization_choice(
+    *,
+    context: str,
+    initial: Any,
+    resume: Any,
+    from_scratch: bool,
+    from_scratch_key: str,
+) -> str:
+    """校验训练初始化来源，避免把作者最终权重误报成“从头训练”。
+
+    三种模式必须且只能选择一种：任务权重微调、训练断点恢复，或显式的
+    任务级从头训练。返回值用于后续校验对应文件并写入可审计摘要。
+    """
+    selected = int(bool(initial)) + int(bool(resume)) + int(bool(from_scratch))
+    if selected != 1:
+        raise ConfigurationError(
+            f"{context} requires exactly one of initial checkpoint, resume checkpoint, "
+            f"or {from_scratch_key}=true"
+        )
+    if from_scratch:
+        return "from_scratch"
+    return "initial_checkpoint" if initial else "resume_checkpoint"
 
 
 def _required(mapping: dict[str, Any], key: str, context: str) -> Any:
@@ -28,6 +53,204 @@ def _reject_unknown_keys(
         raise ConfigurationError(
             f"Unknown {context} keys: {', '.join(unknown)}"
         )
+
+
+def _producer_precedes_consumer(stages: list[str], producer: str, consumer: str) -> bool:
+    """只有同一流水线中明确位于消费者之前的训练阶段才能声明未来模型。"""
+
+    return (
+        producer in stages
+        and consumer in stages
+        and stages.index(producer) < stages.index(consumer)
+    )
+
+
+_SAFE_REID_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _validate_reid_sessions(
+    *,
+    reid_training: dict[str, Any],
+    camera_order: list[str],
+    animal_ids: list[str],
+    configured_stage_order: list[str],
+    output_dir: Path,
+    check_inputs: bool,
+) -> list[dict[str, Any]]:
+    """校验显式ReID会话，禁止连续视频被悄悄按帧拆进不同split。"""
+
+    sessions = reid_training.get("sessions", [])
+    if sessions is None:
+        sessions = []
+    if not isinstance(sessions, list):
+        raise ConfigurationError("training.reid.sessions must be a list")
+    if "reid_dataset" in configured_stage_order and not sessions:
+        raise ConfigurationError("reid_dataset stage requires training.reid.sessions")
+    if (
+        "reid_dataset" in configured_stage_order
+        and "reid_manifest" in configured_stage_order
+        and not _producer_precedes_consumer(
+            configured_stage_order, "reid_dataset", "reid_manifest"
+        )
+    ):
+        raise ConfigurationError(
+            "reid_dataset must precede reid_manifest in pipeline.stages"
+        )
+
+    default_image_size = int(reid_training.get("image_size", 224))
+    default_frame_stride = int(reid_training.get("frame_stride", 1))
+    default_maximum_frames = reid_training.get("maximum_frames")
+    if default_image_size < 32:
+        raise ConfigurationError("training.reid.image_size must be at least 32")
+    if default_frame_stride < 1:
+        raise ConfigurationError("training.reid.frame_stride must be positive")
+    if default_maximum_frames is not None and int(default_maximum_frames) < 1:
+        raise ConfigurationError(
+            "training.reid.maximum_frames must be positive or null"
+        )
+
+    names: set[str] = set()
+    used_paths: dict[Path, str] = {}
+    split_animals: dict[str, set[str]] = {
+        "train": set(), "val": set(), "test": set()
+    }
+    allowed_session_keys = {
+        "name", "animal_id", "split", "cameras",
+        "image_size", "frame_stride", "maximum_frames",
+    }
+    allowed_camera_keys = {
+        "video", "segmentation_json", "video_start_frame",
+        "segmentation_start_index",
+    }
+    for index, session in enumerate(sessions):
+        context = f"training.reid.sessions[{index}]"
+        if not isinstance(session, dict):
+            raise ConfigurationError(f"{context} must be a mapping")
+        _reject_unknown_keys(session, allowed_session_keys, context)
+        name = str(_required(session, "name", context))
+        animal_id = str(_required(session, "animal_id", context))
+        split = str(_required(session, "split", context))
+        if _SAFE_REID_NAME.fullmatch(name) is None or name in names:
+            raise ConfigurationError(
+                f"{context}.name must be a unique filesystem-safe name"
+            )
+        names.add(name)
+        if animal_id not in animal_ids or _SAFE_REID_NAME.fullmatch(animal_id) is None:
+            raise ConfigurationError(f"{context}.animal_id is unknown or unsafe: {animal_id}")
+        if split not in split_animals:
+            raise ConfigurationError(f"{context}.split must be train, val, or test")
+        split_animals[split].add(animal_id)
+        session_image_size = int(session.get("image_size", default_image_size))
+        session_frame_stride = int(session.get("frame_stride", default_frame_stride))
+        session_maximum_frames = session.get(
+            "maximum_frames", default_maximum_frames
+        )
+        if session_image_size < 32:
+            raise ConfigurationError(f"{context}.image_size must be at least 32")
+        if session_frame_stride < 1:
+            raise ConfigurationError(f"{context}.frame_stride must be positive")
+        if session_maximum_frames is not None and int(session_maximum_frames) < 1:
+            raise ConfigurationError(
+                f"{context}.maximum_frames must be positive or null"
+            )
+
+        cameras = _required(session, "cameras", context)
+        if not isinstance(cameras, dict) or set(map(str, cameras)) != set(camera_order):
+            raise ConfigurationError(
+                f"{context}.cameras must exactly match configured cameras {camera_order}"
+            )
+        for camera_name in camera_order:
+            camera_context = f"{context}.cameras.{camera_name}"
+            camera = cameras[camera_name]
+            if not isinstance(camera, dict):
+                raise ConfigurationError(f"{camera_context} must be a mapping")
+            _reject_unknown_keys(camera, allowed_camera_keys, camera_context)
+            for key in ("video", "segmentation_json"):
+                path = Path(_required(camera, key, camera_context))
+                if not path.is_absolute():
+                    raise ConfigurationError(f"{camera_context}.{key} must be absolute")
+                resolved = path.resolve()
+                previous = used_paths.get(resolved)
+                if previous is not None:
+                    raise ConfigurationError(
+                        f"ReID input path is reused by {previous} and {camera_context}.{key}: "
+                        f"{resolved}"
+                    )
+                used_paths[resolved] = f"{camera_context}.{key}"
+                if check_inputs and not resolved.is_file():
+                    raise ConfigurationError(
+                        f"ReID session input does not exist: {resolved}"
+                    )
+            for key in ("video_start_frame", "segmentation_start_index"):
+                if int(camera.get(key, 0)) < 0:
+                    raise ConfigurationError(f"{camera_context}.{key} must be non-negative")
+
+    if sessions:
+        required_animals = set(animal_ids)
+        for split in ("train", "val"):
+            missing = sorted(required_animals - split_animals[split])
+            if missing:
+                raise ConfigurationError(
+                    f"training.reid.sessions missing {split} animals: {missing}"
+                )
+        if split_animals["test"]:
+            missing = sorted(required_animals - split_animals["test"])
+            if missing:
+                raise ConfigurationError(
+                    f"training.reid.sessions missing test animals: {missing}"
+                )
+        generated_root = output_dir / "training" / "reid_dataset"
+        if (
+            check_inputs
+            and "reid_manifest" in configured_stage_order
+            and "reid_dataset" not in configured_stage_order
+            and not generated_root.is_dir()
+        ):
+            raise ConfigurationError(
+                f"ReID generated dataset does not exist: {generated_root}; "
+                "run reid_dataset first"
+            )
+    return sessions
+
+
+def _is_declared_future_model(
+    *,
+    stage: str,
+    path: Path,
+    raw: dict[str, Any],
+    output_dir: Path,
+) -> bool:
+    """精确识别本次任务前序训练阶段将产生的模型路径。
+
+    这不是通用的“跳过存在性检查”：仅允许三个固定生产者、固定消费者和固定输出
+    契约。视频、标定、外部数据、初始权重及任意其他缺失路径仍按原规则拒绝。
+    """
+
+    stages = [str(value) for value in raw.get("pipeline", {}).get("stages", [])]
+    if stage == "segmentation" and _producer_precedes_consumer(
+        stages, "vistr_train", "segmentation"
+    ):
+        return path == output_dir / "training" / "vistr_model" / "checkpoint.pth"
+    if stage == "identity" and _producer_precedes_consumer(
+        stages, "reid_train", "identity"
+    ):
+        return path == output_dir / "training" / "reid_model" / "best_model_state.pt"
+    if stage == "pose" and _producer_precedes_consumer(
+        stages, "dlc_train", "pose2d"
+    ):
+        dlc = raw.get("training", {}).get("dlc", {})
+        project_config = dlc.get("project_config")
+        if not project_config:
+            return False
+        project_root = Path(project_config).parent
+        expected_name = f"snapshot-{int(dlc.get('max_iterations', -1))}"
+        return (
+            path.name == expected_name
+            and project_root in path.parents
+            and "dlc-models" in path.parts
+            and path.parent.name == "train"
+        )
+    return False
 
 
 @dataclass(frozen=True)
@@ -48,7 +271,11 @@ class PipelineConfig:
         return self.raw["pose"]["keypoints"]
 
 
-def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
+def load_config(
+    path: Path,
+    check_inputs: bool = True,
+    configured_stages_override: list[str] | None = None,
+) -> PipelineConfig:
     path = path.expanduser().resolve()
     if not path.is_file():
         raise ConfigurationError(f"Config does not exist: {path}")
@@ -57,6 +284,15 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
         raise ConfigurationError("Config root must be a mapping")
     if raw.get("schema_version") != 1:
         raise ConfigurationError(f"Unsupported schema_version: {raw.get('schema_version')!r}")
+    configured_stage_order = [
+        str(value)
+        for value in (
+            configured_stages_override
+            if configured_stages_override is not None
+            else raw.get("pipeline", {}).get("stages", [])
+        )
+    ]
+    configured_stages = set(configured_stage_order)
 
     project = _required(raw, "project", "config")
     dataset = _required(raw, "dataset", "config")
@@ -557,7 +793,6 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
                 "behavior social selected coordinate count must be divisible by three"
             )
 
-        configured_stages = set(raw.get("pipeline", {}).get("stages", []))
         if "behavior_l1" in configured_stages or "l1" in behavior:
             l1 = _required(behavior, "l1", "behavior")
             if not isinstance(l1, dict):
@@ -611,6 +846,71 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
             if not str(_required(mapping, "parameter_scope", "behavior.map")).strip():
                 raise ConfigurationError("behavior.map.parameter_scope must be non-empty")
 
+        if "behavior_consensus" in configured_stages or "consensus" in behavior:
+            consensus = _required(behavior, "consensus", "behavior")
+            if not isinstance(consensus, dict):
+                raise ConfigurationError("behavior.consensus must be a mapping")
+            if "behavior_consensus" in configured_stages and not _producer_precedes_consumer(
+                configured_stage_order, "behavior_map", "behavior_consensus"
+            ):
+                raise ConfigurationError(
+                    "behavior_map must precede behavior_consensus in pipeline.stages"
+                )
+            seeds = _required(consensus, "seeds", "behavior.consensus")
+            if (
+                not isinstance(seeds, list)
+                or len(seeds) < 3
+                or len(seeds) % 2 == 0
+                or any(isinstance(value, bool) or not isinstance(value, int) for value in seeds)
+                or len(set(seeds)) != len(seeds)
+            ):
+                raise ConfigurationError(
+                    "behavior.consensus.seeds must contain at least three unique integer seeds "
+                    "and have odd length"
+                )
+            mapping = _required(behavior, "map", "behavior")
+            if not isinstance(mapping, dict):
+                raise ConfigurationError("behavior.map must be a mapping")
+            map_seed = int(_required(mapping, "random_seed", "behavior.map"))
+            if map_seed not in seeds:
+                raise ConfigurationError(
+                    "behavior.consensus.seeds must include behavior.map.random_seed"
+                )
+            int(_required(consensus, "embedding_seed", "behavior.consensus"))
+            if int(_required(
+                consensus, "embedding_neighbors", "behavior.consensus"
+            )) < 2:
+                raise ConfigurationError(
+                    "behavior.consensus.embedding_neighbors must be at least two"
+                )
+            if float(_required(
+                consensus, "embedding_min_dist", "behavior.consensus"
+            )) < 0:
+                raise ConfigurationError(
+                    "behavior.consensus.embedding_min_dist must be non-negative"
+                )
+            maximum_modules = int(_required(
+                consensus, "maximum_modules", "behavior.consensus"
+            ))
+            if maximum_modules < 2:
+                raise ConfigurationError(
+                    "behavior.consensus.maximum_modules must be at least two"
+                )
+            configured_clusters = consensus.get("cluster_count")
+            if configured_clusters is not None and not (
+                2 <= int(configured_clusters) <= maximum_modules
+            ):
+                raise ConfigurationError(
+                    "behavior.consensus.cluster_count must be null or in "
+                    "[2, maximum_modules]"
+                )
+            for key in ("minimum_mean_member_ari", "minimum_leave_one_out_ari"):
+                threshold = float(_required(consensus, key, "behavior.consensus"))
+                if not 0 <= threshold <= 1:
+                    raise ConfigurationError(
+                        f"behavior.consensus.{key} must be in [0, 1]"
+                    )
+
     training = raw.get("training", {})
     if not isinstance(training, dict):
         raise ConfigurationError("config.training must be a mapping")
@@ -644,30 +944,96 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
         yolact_fraction = float(yolact.get("training_fraction", 0.8))
         if not 0 < yolact_fraction < 1:
             raise ConfigurationError("training.yolact.training_fraction must be in (0, 1)")
-        for key in ("iterations", "batch_size"):
+        for key in ("iterations", "batch_size", "save_interval", "print_interval"):
             if int(yolact.get(key, 1)) < 1:
                 raise ConfigurationError(f"training.yolact.{key} must be positive")
         if int(yolact.get("workers", 0)) < 0:
             raise ConfigurationError("training.yolact.workers must be non-negative")
+        yolact_dataset_root = yolact.get("dataset_root")
+        if yolact_dataset_root is not None:
+            yolact_dataset_root = Path(yolact_dataset_root)
+            if not yolact_dataset_root.is_absolute():
+                raise ConfigurationError(
+                    "training.yolact.dataset_root must be an absolute path"
+                )
+            if check_inputs and not yolact_dataset_root.is_dir():
+                raise ConfigurationError(
+                    f"YOLACT dataset root does not exist: {yolact_dataset_root}"
+                )
         yolact_train_initial = yolact.get("training_initial_checkpoint")
         yolact_train_resume = yolact.get("training_resume_checkpoint")
-        if yolact_train_initial or yolact_train_resume:
-            if bool(yolact_train_initial) == bool(yolact_train_resume):
-                raise ConfigurationError(
-                    "training.yolact requires one training initial or resume checkpoint"
+        yolact_from_scratch = bool(yolact.get("random_model_initialization", False))
+        if "yolact_train" in configured_stages:
+            yolact_mode = _validate_initialization_choice(
+                context="training.yolact",
+                initial=yolact_train_initial,
+                resume=yolact_train_resume,
+                from_scratch=yolact_from_scratch,
+                from_scratch_key="random_model_initialization",
+            )
+            if yolact_mode != "from_scratch":
+                selected_yolact_train = Path(
+                    yolact_train_initial or yolact_train_resume
                 )
-            selected_yolact_train = Path(yolact_train_initial or yolact_train_resume)
-            if check_inputs and not selected_yolact_train.is_file():
-                raise ConfigurationError(
-                    f"YOLACT training checkpoint does not exist: {selected_yolact_train}"
-                )
+                if check_inputs and not selected_yolact_train.is_file():
+                    raise ConfigurationError(
+                        "YOLACT training checkpoint does not exist: "
+                        f"{selected_yolact_train}"
+                    )
+        yolact_backbone = yolact.get("backbone_checkpoint")
+        if yolact_backbone and not yolact_from_scratch:
+            raise ConfigurationError(
+                "training.yolact.backbone_checkpoint is only valid with "
+                "random_model_initialization=true"
+            )
+        if yolact_backbone and check_inputs and not Path(yolact_backbone).is_file():
+            raise ConfigurationError(
+                f"YOLACT backbone checkpoint does not exist: {yolact_backbone}"
+            )
         if not str(_required(coca, "category_name", "training.coca")).strip():
             raise ConfigurationError("training.coca.category_name must be non-empty")
         coca_labels = coca.get("segmentation_json")
+        coca_source_manifest = coca.get("source_manifest")
+        if coca_labels and coca_source_manifest:
+            raise ConfigurationError(
+                "training.coca segmentation_json and source_manifest are mutually exclusive"
+            )
         if coca_labels and check_inputs and not Path(coca_labels).is_file():
             raise ConfigurationError(f"COCA segmentation JSON does not exist: {coca_labels}")
+        if coca_source_manifest:
+            coca_source_manifest = Path(coca_source_manifest)
+            if not coca_source_manifest.is_absolute():
+                raise ConfigurationError("training.coca.source_manifest must be an absolute path")
+            if check_inputs and not coca_source_manifest.is_file():
+                raise ConfigurationError(
+                    f"COCA source manifest does not exist: {coca_source_manifest}"
+                )
         if int(coca.get("mask_start_frame", training_start)) < 0:
             raise ConfigurationError("training.coca.mask_start_frame must be non-negative")
+        if int(coca.get("background_sample_count", 120)) < 3:
+            raise ConfigurationError(
+                "training.coca.background_sample_count must be at least three"
+            )
+        minimum_visible_fraction = float(
+            coca.get(
+                "minimum_visible_mask_fraction", 0.10 if coca_source_manifest else 0.0
+            )
+        )
+        if (
+            not math.isfinite(minimum_visible_fraction)
+            or not 0 <= minimum_visible_fraction < 1
+        ):
+            raise ConfigurationError(
+                "training.coca.minimum_visible_mask_fraction must be finite and in [0,1)"
+            )
+        if coca_source_manifest and minimum_visible_fraction <= 0:
+            raise ConfigurationError(
+                "Formal manifest COCA requires a positive minimum_visible_mask_fraction"
+            )
+        if int(coca.get("maximum_trajectory_attempts", 16)) < 1:
+            raise ConfigurationError(
+                "training.coca.maximum_trajectory_attempts must be positive"
+            )
         clip_length = int(coca.get("clip_length", training_count))
         clip_count = int(coca.get("clip_count", 1))
         clip_stride = int(coca.get("clip_stride", clip_length))
@@ -677,12 +1043,14 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
             )
         if clip_count != 1 and clip_count < 3:
             raise ConfigurationError("training.coca.clip_count must be one or at least three")
-        required_span = (clip_count - 1) * clip_stride + clip_length
-        if required_span > training_count:
-            raise ConfigurationError(
-                f"training.coca needs {required_span} source frames, training.frame_count={training_count}"
-            )
-        if clip_count > 1:
+        if not coca_source_manifest:
+            required_span = (clip_count - 1) * clip_stride + clip_length
+            if required_span > training_count:
+                raise ConfigurationError(
+                    f"training.coca needs {required_span} source frames, "
+                    f"training.frame_count={training_count}"
+                )
+        if clip_count > 1 and not coca_source_manifest:
             validation_fraction = float(coca.get("validation_fraction", 0.1))
             test_fraction = float(coca.get("test_fraction", 0.1))
             if (
@@ -692,74 +1060,227 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
                 raise ConfigurationError(
                     "training.coca validation/test fractions must be positive and sum below one"
                 )
+            if "coca_dataset" in configured_stages:
+                raise ConfigurationError(
+                    "Formal multi-clip COCA requires training.coca.source_manifest so complete "
+                    "source sessions, not adjacent clips from one video, define train/valid/test"
+                )
         for key in ("epochs", "batch_size"):
             if int(_required(vistr, key, "training.vistr")) < 1:
                 raise ConfigurationError(f"training.vistr.{key} must be positive")
         if int(_required(vistr, "workers", "training.vistr")) < 0:
             raise ConfigurationError("training.vistr.workers must be non-negative")
+        # 学习率会直接传入官方VisTR优化器。这里在启动GPU长任务之前拒绝0、负数、
+        # NaN和Inf，避免训练数小时后才从无效loss中发现配置错误。
+        for key in ("learning_rate", "backbone_learning_rate"):
+            if vistr.get(key) is not None:
+                value = float(vistr[key])
+                if not math.isfinite(value) or value <= 0:
+                    raise ConfigurationError(f"training.vistr.{key} must be finite and positive")
         initial = vistr.get("initial_checkpoint")
         resume_checkpoint = vistr.get("resume_checkpoint")
-        if bool(initial) == bool(resume_checkpoint):
-            raise ConfigurationError(
-                "training.vistr requires exactly one of initial_checkpoint or resume_checkpoint"
+        coco_pretrained = vistr.get("coco_pretrained_checkpoint")
+        vistr_from_scratch = bool(vistr.get("random_model_initialization", False))
+        if "vistr_train" in configured_stages:
+            selected_count = sum(
+                map(bool, (initial, resume_checkpoint, coco_pretrained, vistr_from_scratch))
             )
-        selected_checkpoint = Path(initial or resume_checkpoint)
-        if check_inputs and not selected_checkpoint.is_file():
-            raise ConfigurationError(f"VisTR training checkpoint does not exist: {selected_checkpoint}")
+            if selected_count != 1:
+                raise ConfigurationError(
+                    "training.vistr requires exactly one of initial_checkpoint, "
+                    "resume_checkpoint, coco_pretrained_checkpoint, or "
+                    "random_model_initialization=true"
+                )
+            if initial or resume_checkpoint or coco_pretrained:
+                selected_checkpoint = Path(initial or resume_checkpoint or coco_pretrained)
+                if check_inputs and not selected_checkpoint.is_file():
+                    raise ConfigurationError(
+                        f"VisTR training checkpoint does not exist: {selected_checkpoint}"
+                    )
+        architecture_checkpoint = vistr.get("architecture_checkpoint")
+        if (
+            "vistr_train" in configured_stages
+            and (vistr_from_scratch or coco_pretrained)
+            and not architecture_checkpoint
+        ):
+            raise ConfigurationError(
+                "training.vistr random/COCO initialization requires architecture_checkpoint; "
+                "its args define the SBeA model architecture"
+            )
+        if architecture_checkpoint and not (vistr_from_scratch or coco_pretrained):
+            raise ConfigurationError(
+                "training.vistr.architecture_checkpoint is only valid with "
+                "random_model_initialization=true or coco_pretrained_checkpoint"
+            )
+        if (
+            architecture_checkpoint
+            and check_inputs
+            and not Path(architecture_checkpoint).is_file()
+        ):
+            raise ConfigurationError(
+                f"VisTR architecture checkpoint does not exist: {architecture_checkpoint}"
+            )
         maximum_samples = vistr.get("maximum_samples")
         if maximum_samples is not None and int(maximum_samples) < 1:
             raise ConfigurationError("training.vistr.maximum_samples must be positive or null")
+        vistr_dataset_root = vistr.get("dataset_root")
+        if vistr_dataset_root is not None:
+            vistr_dataset_root = Path(vistr_dataset_root)
+            if not vistr_dataset_root.is_absolute():
+                raise ConfigurationError(
+                    "training.vistr.dataset_root must be an absolute path"
+                )
+            if check_inputs and not vistr_dataset_root.is_dir():
+                raise ConfigurationError(
+                    f"VisTR dataset root does not exist: {vistr_dataset_root}"
+                )
         reid_training = training.get("reid")
         if reid_training is not None:
             if not isinstance(reid_training, dict):
                 raise ConfigurationError("training.reid must be a mapping")
-            source_roots = _required(reid_training, "source_roots", "training.reid")
-            if not isinstance(source_roots, list) or not source_roots:
-                raise ConfigurationError("training.reid.source_roots must be a non-empty list")
+            reid_sessions = _validate_reid_sessions(
+                reid_training=reid_training,
+                camera_order=[str(camera["name"]) for camera in cameras],
+                animal_ids=[str(value) for value in animal_ids],
+                configured_stage_order=configured_stage_order,
+                output_dir=output_dir,
+                check_inputs=check_inputs,
+            )
+            source_roots = reid_training.get("source_roots", [])
+            if not isinstance(source_roots, list):
+                raise ConfigurationError("training.reid.source_roots must be a list")
+            if not source_roots and not reid_sessions:
+                raise ConfigurationError(
+                    "training.reid requires source_roots or explicit sessions"
+                )
             for source in source_roots:
                 source_path = Path(source)
+                if not source_path.is_absolute():
+                    raise ConfigurationError(
+                        "training.reid.source_roots entries must be absolute"
+                    )
                 if check_inputs and not source_path.is_dir():
                     raise ConfigurationError(f"ReID source root does not exist: {source_path}")
-            for key in ("epochs", "batch_size"):
+            for key in ("epochs", "batch_size", "prefetch_factor", "checkpoint_every"):
+                if key not in reid_training and key in {"prefetch_factor", "checkpoint_every"}:
+                    continue
                 if int(_required(reid_training, key, "training.reid")) < 1:
                     raise ConfigurationError(f"training.reid.{key} must be positive")
             if int(_required(reid_training, "workers", "training.reid")) < 0:
                 raise ConfigurationError("training.reid.workers must be non-negative")
+            for key in ("learning_rate", "backbone_learning_rate"):
+                if reid_training.get(key) is not None:
+                    value = float(reid_training[key])
+                    if not math.isfinite(value) or value <= 0:
+                        raise ConfigurationError(
+                            f"training.reid.{key} must be finite and positive"
+                        )
+            if reid_training.get("weight_decay") is not None:
+                weight_decay = float(reid_training["weight_decay"])
+                if not math.isfinite(weight_decay) or weight_decay < 0:
+                    raise ConfigurationError(
+                        "training.reid.weight_decay must be finite and non-negative"
+                    )
+            if reid_training.get("label_smoothing") is not None:
+                label_smoothing = float(reid_training["label_smoothing"])
+                if not math.isfinite(label_smoothing) or not 0 <= label_smoothing < 1:
+                    raise ConfigurationError(
+                        "training.reid.label_smoothing must be in [0, 1)"
+                    )
+            for key in (
+                "horizontal_flip", "freeze_backbone", "amp", "channels_last",
+                "allow_tf32", "cudnn_benchmark",
+            ):
+                if key in reid_training and not isinstance(reid_training[key], bool):
+                    raise ConfigurationError(f"training.reid.{key} must be boolean")
             reid_initial = reid_training.get("initial_checkpoint")
             reid_resume = reid_training.get("resume_checkpoint")
-            if bool(reid_initial) == bool(reid_resume):
-                raise ConfigurationError(
-                    "training.reid requires exactly one initial_checkpoint or resume_checkpoint"
+            reid_imagenet = reid_training.get("imagenet_checkpoint")
+            if "reid_train" in configured_stages:
+                # 身份模型的论文忠实初始化还包括“ImageNet骨干+随机身份头”，不能把它
+                # 归类为任务checkpoint，也不能与全参数随机初始化同时开启。
+                reid_selected = sum(
+                    map(
+                        bool,
+                        (
+                            reid_initial,
+                            reid_resume,
+                            reid_imagenet,
+                            reid_training.get("random_model_initialization", False),
+                        ),
+                    )
                 )
-            reid_checkpoint = Path(reid_initial or reid_resume)
-            if check_inputs and not reid_checkpoint.is_file():
-                raise ConfigurationError(f"ReID training checkpoint does not exist: {reid_checkpoint}")
+                if reid_selected != 1:
+                    raise ConfigurationError(
+                        "training.reid requires exactly one of initial_checkpoint, "
+                        "resume_checkpoint, imagenet_checkpoint, or "
+                        "random_model_initialization=true"
+                    )
+                reid_checkpoint_value = reid_initial or reid_resume or reid_imagenet
+                if reid_checkpoint_value:
+                    reid_checkpoint = Path(reid_checkpoint_value)
+                    if check_inputs and not reid_checkpoint.is_file():
+                        raise ConfigurationError(
+                            f"ReID training checkpoint does not exist: {reid_checkpoint}"
+                        )
         dlc_training = training.get("dlc")
         if dlc_training is not None:
             if not isinstance(dlc_training, dict):
                 raise ConfigurationError("training.dlc must be a mapping")
-            pose_npz = Path(_required(dlc_training, "pose_npz", "training.dlc"))
-            if check_inputs and not pose_npz.is_file():
-                raise ConfigurationError(f"DLC source pose NPZ does not exist: {pose_npz}")
-            if int(_required(dlc_training, "crop_size", "training.dlc")) < 32:
-                raise ConfigurationError("training.dlc.crop_size must be at least 32")
-            fraction = float(_required(dlc_training, "training_fraction", "training.dlc"))
-            if not 0 < fraction < 1:
-                raise ConfigurationError("training.dlc.training_fraction must be in (0, 1)")
+            pose_npz_value = dlc_training.get("pose_npz")
+            project_config_value = dlc_training.get("project_config")
+            if bool(pose_npz_value) == bool(project_config_value):
+                raise ConfigurationError(
+                    "training.dlc requires exactly one of pose_npz or project_config"
+                )
+            if pose_npz_value:
+                pose_npz = Path(pose_npz_value)
+                if check_inputs and not pose_npz.is_file():
+                    raise ConfigurationError(
+                        f"DLC source pose NPZ does not exist: {pose_npz}"
+                    )
+                if int(_required(dlc_training, "crop_size", "training.dlc")) < 32:
+                    raise ConfigurationError("training.dlc.crop_size must be at least 32")
+                fraction = float(
+                    _required(dlc_training, "training_fraction", "training.dlc")
+                )
+                if not 0 < fraction < 1:
+                    raise ConfigurationError(
+                        "training.dlc.training_fraction must be in (0, 1)"
+                    )
+            else:
+                project_config = Path(project_config_value)
+                if not project_config.is_absolute():
+                    raise ConfigurationError(
+                        "training.dlc.project_config must be an absolute path"
+                    )
+                if check_inputs and not project_config.is_file():
+                    raise ConfigurationError(
+                        f"DLC project config does not exist: {project_config}"
+                    )
             for key in ("max_iterations", "display_iterations", "save_iterations"):
                 if int(_required(dlc_training, key, "training.dlc")) < 1:
                     raise ConfigurationError(f"training.dlc.{key} must be positive")
             dlc_initial = dlc_training.get("initial_checkpoint_prefix")
             dlc_resume = dlc_training.get("resume_checkpoint_prefix")
-            if bool(dlc_initial) == bool(dlc_resume):
-                raise ConfigurationError(
-                    "training.dlc requires exactly one initial or resume checkpoint prefix"
+            if "dlc_train" in configured_stages:
+                dlc_mode = _validate_initialization_choice(
+                    context="training.dlc",
+                    initial=dlc_initial,
+                    resume=dlc_resume,
+                    from_scratch=bool(
+                        dlc_training.get("default_backbone_initialization", False)
+                    ),
+                    from_scratch_key="default_backbone_initialization",
                 )
-            dlc_checkpoint = Path(dlc_initial or dlc_resume)
-            if check_inputs and not Path(str(dlc_checkpoint) + ".index").is_file():
-                raise ConfigurationError(
-                    f"DLC checkpoint index does not exist: {dlc_checkpoint}.index"
-                )
+                if dlc_mode != "from_scratch":
+                    dlc_checkpoint = Path(dlc_initial or dlc_resume)
+                    if check_inputs and not Path(
+                        str(dlc_checkpoint) + ".index"
+                    ).is_file():
+                        raise ConfigurationError(
+                            f"DLC checkpoint index does not exist: {dlc_checkpoint}.index"
+                        )
 
     for stage in ("segmentation", "pose", "identity"):
         model = _required(models, stage, "models")
@@ -767,11 +1288,23 @@ def load_config(path: Path, check_inputs: bool = True) -> PipelineConfig:
             raise ConfigurationError(f"models.{stage} must be a mapping")
         if stage == "pose":
             prefix = Path(_required(model, "checkpoint_prefix", f"models.{stage}"))
-            if check_inputs and not Path(str(prefix) + ".meta").is_file():
+            if (
+                check_inputs
+                and not Path(str(prefix) + ".meta").is_file()
+                and not _is_declared_future_model(
+                    stage=stage, path=prefix, raw=raw, output_dir=output_dir
+                )
+            ):
                 raise ConfigurationError(f"Pose checkpoint .meta does not exist: {prefix}.meta")
         else:
             checkpoint = Path(_required(model, "checkpoint", f"models.{stage}"))
-            if check_inputs and not checkpoint.is_file():
+            if (
+                check_inputs
+                and not checkpoint.is_file()
+                and not _is_declared_future_model(
+                    stage=stage, path=checkpoint, raw=raw, output_dir=output_dir
+                )
+            ):
                 raise ConfigurationError(f"Model checkpoint does not exist: {checkpoint}")
 
     return PipelineConfig(path=path, raw=raw)

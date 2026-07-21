@@ -1,4 +1,8 @@
-"""Strict multi-camera calibration loading for MATLAB SBeA and OpenCV YAML."""
+"""严格加载并统一 SBeA MATLAB 与 OpenCV YAML 多相机标定。
+
+内部统一保存按配置相机顺序排列的 ``C×3×4`` 投影矩阵；OpenCV格式还保留内参、
+旋转、平移和畸变系数。所有形状和有限性在三角化前验证，禁止用缺失标定静默回退。
+"""
 
 from __future__ import annotations
 
@@ -51,7 +55,7 @@ class MultiCameraCalibration:
         return int(self.projection.shape[0])
 
     def undistort_observations(self, points: np.ndarray) -> np.ndarray:
-        """Return pixel-coordinate observations suitable for linear triangulation."""
+        """对每路像素观测去畸变，返回仍处于像素坐标系的线性三角化输入。"""
         result = np.asarray(points, dtype=float).copy()
         if not self.use_distortion:
             return result
@@ -72,6 +76,7 @@ class MultiCameraCalibration:
         return result
 
     def project_point(self, point: np.ndarray, camera: int) -> np.ndarray:
+        """把单个世界三维点投影到指定配置相机，输出二维像素坐标。"""
         if self.use_distortion:
             if (
                 self.intrinsics is None
@@ -147,7 +152,7 @@ def load_calibration(
     camera_order: list[int],
     use_distortion: bool = False,
 ) -> MultiCameraCalibration:
-    """Load and reorder calibration entries to match configured video cameras."""
+    """加载标定并按YAML中视频相机的``calibration_index``顺序重排。"""
     if source_format == "matlab_sbea":
         if use_distortion:
             raise ValueError("matlab_sbea loader has no released distortion coefficients")

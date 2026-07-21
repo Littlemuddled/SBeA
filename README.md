@@ -13,12 +13,20 @@ python scripts/run_pipeline.py \
   --device cuda:0
 ```
 
+安装为可编辑 Python 包后，推荐使用等价的标准命令：
+
+```bash
+sbea --config configs/custom_dataset.yaml --device cuda:0
+```
+
 每个阶段同时输出数值文件和可直接查看的PNG/MP4，并支持GPU、断点续跑、内容指纹、
 多session批处理、训练和独立媒体验收。开始使用前请依次阅读：
 
 - `docs/PYTHON_PROJECT_ARCHITECTURE.md`：代码分层、目录和阶段契约；
+- `docs/INSTALLATION.md`：Conda、可编辑安装、统一CLI和GPU环境验收；
 - `docs/CUSTOM_DATA_END_TO_END.md`：从采集、标注、训练、验证到行为聚类的完整教程；
 - `configs/custom_dataset.example.yaml`：全部自定义数据字段模板；
+- `docs/OFFICIAL_FULL_E2E.md`：17.5GB公开全量数据从任务初始化训练到最终图谱的实跑；
 - `docs/SBEA_REPRODUCTION.md`：公开数据实跑命令、指标、错误和阻塞记录。
 
 For the single animal usage, please jump to [Behavior Atlas](https://github.com/huangkang314/Behavior-Atlas), and the related paper is [A hierarchical 3D-motion learning framework for animal spontaneous behavior mapping](https://www.nature.com/articles/s41467-021-22970-y)    

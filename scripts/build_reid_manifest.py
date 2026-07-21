@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a deterministic ReID CSV manifest from one or more train/val trees."""
+"""从一个或多个按split组织的目录构建确定性ReID清单。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,14 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         action="append",
         required=True,
-        help="Repeatable root containing train/<ID> and val/<ID>",
+        help="可重复传入的根目录，默认包含train/<ID>和val/<ID>",
+    )
+    parser.add_argument(
+        "--split",
+        action="append",
+        choices=("train", "val", "test"),
+        dest="splits",
+        help="需要写入的split，可重复；省略时保持旧行为train+val",
     )
     parser.add_argument("--output", type=Path, required=True)
     return parser.parse_args()
@@ -23,11 +30,14 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    splits = args.splits or ["train", "val"]
+    if len(set(splits)) != len(splits):
+        raise ValueError(f"Duplicate ReID split arguments: {splits}")
     rows: list[tuple[str, str, str]] = []
     seen_paths: set[Path] = set()
     for source in args.source_root:
         source = source.resolve()
-        for split in ("train", "val"):
+        for split in splits:
             split_root = source / split
             if not split_root.is_dir():
                 raise RuntimeError(f"Missing ReID split directory: {split_root}")
@@ -45,7 +55,7 @@ def main() -> int:
                     seen_paths.add(resolved)
                     rows.append((str(resolved), class_root.name, split))
     labels = sorted({label for _, label, _ in rows})
-    for split in ("train", "val"):
+    for split in splits:
         missing = sorted(set(labels) - {label for _, label, item_split in rows if item_split == split})
         if missing:
             raise RuntimeError(f"Classes absent from {split}: {missing}")
@@ -54,7 +64,7 @@ def main() -> int:
         writer = csv.writer(handle)
         writer.writerow(["path", "label", "split"])
         writer.writerows(rows)
-    print(f"manifest={args.output} images={len(rows)} classes={labels}")
+    print(f"manifest={args.output} images={len(rows)} classes={labels} splits={splits}")
     return 0
 
 

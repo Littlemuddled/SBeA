@@ -19,6 +19,12 @@ from pycocotools import mask as mask_util
 from scipy.optimize import linear_sum_assignment
 from torchvision import transforms as T
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from sbea_linux.training.vistr_instances import validate_expected_instance_count
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -30,6 +36,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-frames", type=int)
     parser.add_argument("--start-frame", type=int, default=0)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--expected-instance-count", type=int)
+    parser.add_argument(
+        "--mask-threshold",
+        type=float,
+        default=0.5,
+        help="mask sigmoid二值化阈值；默认保持官方0.5，诊断适配可显式选择",
+    )
     return parser.parse_args()
 
 
@@ -92,8 +105,7 @@ def main() -> int:
         raise RuntimeError("Checkpoint query count is not divisible by frame count")
     clip_length = int(saved_args.num_frames)
     instance_count = int(saved_args.num_queries // saved_args.num_frames)
-    if instance_count != 2:
-        raise RuntimeError(f"Expected two instances, got {instance_count}")
+    validate_expected_instance_count(instance_count, args.expected_instance_count)
     from models import build_model
 
     model, _, _ = build_model(saved_args)
@@ -168,7 +180,9 @@ def main() -> int:
             (height, width),
             mode="bilinear",
         ).sigmoid()
-        predicted = (masks > 0.5).cpu().numpy()
+        if not 0.0 < args.mask_threshold < 1.0:
+            raise ValueError("mask-threshold必须在(0,1)内")
+        predicted = (masks > args.mask_threshold).cpu().numpy()
         scores = logits.reshape(clip_length, instance_count, logits.shape[-1]).max(-1).values.cpu().numpy()
 
         for local_index in range(clip_length):
@@ -232,6 +246,7 @@ def main() -> int:
         "load_result": str(load_result),
         "clip_length": clip_length,
         "instance_count": instance_count,
+        "expected_instance_count": args.expected_instance_count,
         "device": str(device),
         "gpu": torch.cuda.get_device_name(device),
         "inference_seconds": inference_seconds,

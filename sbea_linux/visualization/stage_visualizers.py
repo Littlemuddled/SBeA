@@ -44,6 +44,7 @@ INFERENCE_STAGES = {
     "behavior_l2_init",
     "behavior_l2_aca",
     "behavior_map",
+    "behavior_consensus",
 }
 
 TRAINING_STAGE_DIRS = {
@@ -52,6 +53,7 @@ TRAINING_STAGE_DIRS = {
     "yolact_train": "yolact_model",
     "coca_dataset": "coca_dataset",
     "vistr_train": "vistr_model",
+    "reid_dataset": "reid_dataset",
     "reid_manifest": "reid_manifest",
     "reid_train": "reid_model",
     "dlc_dataset": "dlc_project",
@@ -582,6 +584,24 @@ def _visualize_behavior_map(
     return [output]
 
 
+def _visualize_behavior_consensus(
+    config: PipelineConfig, stage_root: Path, visual_root: Path, settings: dict[str, Any]
+) -> list[Path]:
+    """把共识时间线/共指派热图和最终有向图合成一张可读总览。"""
+
+    images, labels = [], []
+    for name in ("behavior_consensus_overview.png", "behavior_consensus_graph.png"):
+        source = stage_root / name
+        image = cv2.imread(str(source), cv2.IMREAD_COLOR)
+        if image is None or image.size == 0:
+            raise RuntimeError(f"共识行为图无法读取: {source}")
+        images.append(image)
+        labels.append(name)
+    output = visual_root / "behavior_consensus_dashboard.png"
+    _write_png(output, contact_sheet(images, labels, cell_width=700))
+    return [output]
+
+
 def _find_dataset_images(stage_root: Path) -> list[Path]:
     extensions = {".jpg", ".jpeg", ".png"}
     return sorted(
@@ -756,6 +776,7 @@ SPECIALIZED: dict[str, Callable[..., list[Path]]] = {
     "behavior_l2_init": _visualize_l2_init,
     "behavior_l2_aca": _visualize_l2_aca,
     "behavior_map": _visualize_behavior_map,
+    "behavior_consensus": _visualize_behavior_consensus,
     "yolact_pseudo": _visualize_yolact_pseudo,
     "reid_manifest": _visualize_reid_manifest,
     "yolact_train": _visualize_training_curve,

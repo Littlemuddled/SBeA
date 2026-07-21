@@ -1,4 +1,9 @@
-"""Social feature construction recovered from the released SBeA MATLAB outputs."""
+"""从 SBeA MATLAB 输出恢复的多动物社会特征构造。
+
+输入轨迹统一为 ``帧×动物×关键点×xyz``。每只动物先以中心关键点平移并按全局中位骨长
+缩放，再生成逐关键点速度、动物对身体距离和所选坐标差；多于两只动物时按字典序动物对
+拼接，避免把二鼠维度硬编码进下游行为分解。
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,7 @@ import numpy as np
 
 
 def matlab_smooth(values: np.ndarray, span: int) -> np.ndarray:
-    """Match MATLAB ``smooth(x, span)`` moving-average and endpoint rules."""
+    """复现MATLAB ``smooth(x, span)`` 的移动平均与端点缩窗规则。"""
     values = np.asarray(values, dtype=np.float64)
     if values.ndim < 1 or values.shape[0] == 0:
         raise ValueError("values must have a non-empty frame axis")
@@ -30,7 +35,7 @@ def center_and_scale(
     scale_keypoint: int,
     target_length: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Center each skeleton and apply the released global median-bone scaling."""
+    """逐骨架中心化，并应用发布流程按动物计算的全局中位骨长缩放。"""
     trajectories_xyz = np.asarray(trajectories_xyz, dtype=np.float64)
     if trajectories_xyz.ndim != 4 or trajectories_xyz.shape[-1] != 3:
         raise ValueError("trajectories_xyz must be [frame, animal, keypoint, xyz]")
@@ -58,11 +63,10 @@ def construct_social_features(
     target_length: float = 25.0,
     speed_smoothing_span: int = 30,
 ) -> dict[str, np.ndarray]:
-    """Construct SBeA RawData features for every unordered animal pair.
+    """为每个无序动物对构造SBeA RawData社会特征。
 
-    With two animals this is exactly the released SBeA definition.  For more
-    animals, pair-dependent feature blocks are concatenated in lexicographic
-    ``(first, second)`` order while per-animal speed keeps its animal axis.
+    二鼠时与发布定义完全一致；多鼠时动物对特征按``(first, second)``字典序拼接，
+    每只动物的速度仍保留独立动物轴，并返回``animal_pairs``供后续解释列布局。
     """
     trajectories_xyz = np.asarray(trajectories_xyz, dtype=np.float64)
     if trajectories_xyz.ndim != 4 or trajectories_xyz.shape[-1] != 3:

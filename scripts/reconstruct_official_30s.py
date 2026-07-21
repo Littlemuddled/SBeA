@@ -33,6 +33,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--score-threshold", type=float, default=0.5)
     parser.add_argument("--max-mean-reprojection", type=float, default=100.0)
     parser.add_argument(
+        "--diagnostic-output-on-quality-failure",
+        action="store_true",
+        help=(
+            "超出重投影门限时仍写带quality_passed=false的诊断MAT/NPZ/JSON，"
+            "写完后保持非零退出；不得作为验收成功产物"
+        ),
+    )
+    parser.add_argument(
         "--triangulation-mode",
         choices=("linear", "robust_subset"),
         default="linear",
@@ -580,7 +588,8 @@ def main() -> int:
         triangulation_inlier_mask, reprojection_errors, np.nan
     )
     mean_reprojection = float(np.nanmean(selected_reprojection_errors))
-    if mean_reprojection > args.max_mean_reprojection:
+    quality_passed = mean_reprojection <= args.max_mean_reprojection
+    if not quality_passed and not args.diagnostic_output_on_quality_failure:
         raise RuntimeError(
             f"Mean reprojection error {mean_reprojection:.3f}px exceeds "
             f"limit {args.max_mean_reprojection:.3f}px"
@@ -657,6 +666,12 @@ def main() -> int:
             "note": "No transform was fitted to the official result; the Python ground plane was estimated from predicted claw points",
         }
     summary = {
+        "success": quality_passed,
+        "quality_passed": quality_passed,
+        "diagnostic_output_on_quality_failure": bool(
+            args.diagnostic_output_on_quality_failure
+        ),
+        "max_mean_reprojection_error_pixels": args.max_mean_reprojection,
         "frame_count": frame_count,
         "camera_count": camera_count,
         "animal_count": animal_count,
@@ -727,6 +742,12 @@ def main() -> int:
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print(json.dumps(summary, ensure_ascii=False))
+    if not quality_passed:
+        raise RuntimeError(
+            f"Mean reprojection error {mean_reprojection:.3f}px exceeds "
+            f"limit {args.max_mean_reprojection:.3f}px; diagnostic outputs were "
+            "written with quality_passed=false"
+        )
     return 0
 
 

@@ -184,15 +184,99 @@ python scripts/run_pipeline.py \
 
 这会依次生成连续 YOLACT RLE 伪标签、带真实遮挡关系的 COCA/YTVOS 数据集和 VisTR checkpoint。输出位于 `training/yolact_pseudo`、`training/coca_dataset`、`training/vistr_model`，每段可断点校验。官方 COCA 只发布 Windows `generate_virtual_VIS.pyd`；本工程按论文的连续遮挡复制粘贴算法和该二进制暴露的数据契约重建，保留这一来源差异。自动 YOLACT mask 必须在正式训练前人工抽检和修正；9 帧只用于工程烟测。
 
-正式 COCA 不要使用默认的单 clip 烟测。模板按 900 个源帧配置 `clip_length: 9`、`clip_count: 100`、`clip_stride: 9`，再以固定 seed 分成 train/valid/test。生成器要求 stride 不小于 clip length，并让每个源片段只属于一个 split，防止相邻或相同帧泄漏到验证集。`clip_count: 1` 会为兼容旧 smoke 复制到三个 split，summary 明确写 `split_source_overlap: true`；任何正式训练都应拒绝这种结果。发布版 validation loader读取 `instances_val_sub.json`，生成器同时写 `instances_valid_sub.json` 只是兼容官方二进制命名。
+正式 COCA 必须设置 `training.coca.source_manifest`，由不同的完整录像会话预先定义
+train/valid/test。同一连续视频即使抽取不重叠帧段，也不能随机分到不同split；复制或改名后的
+重复视频会被SHA-256门禁拒绝。train会话可以在自己的有效区间内有放回采样不同轨迹，
+valid/test只允许不重叠采样。manifest还可给出YOLACT挖掘并人工抽检后的`valid_ranges`，
+含漏检、粘连或空mask的帧绝不会进入COCA片段。
+
+每个正式来源会话默认均匀采样120帧估计一次无动物背景；不要按15--18帧短clip估计背景，
+否则原鼠可能残留成无标签的第三只“幽灵前景”。配置
+`training.coca.background_sample_count: 120`、`minimum_visible_mask_fraction: 0.10`和
+`maximum_trajectory_attempts: 16`。训练前必须逐格查看`coca_source_backgrounds.jpg`，并确认
+summary中的`background_mode=source_session_sampled_masked_median`及
+`visible_to_full_ratio_min>=0.10`；结构文件可读不能替代这项视觉验收。该10%来自公开数据
+只使用train面积分布的5%/10%候选选择；接入新场地后仍应只用自己的train重新做同类消融，
+不能查看valid/test后反向调合成阈值。
+
+作者公开VisTR数据的实际规模是train/valid/test `2000/20/20`个clip，长度为15--18帧，
+总帧数`33051/331/336`。自定义数据不要求机械复制这个数量，但应先固定clip长度分布和
+会话split，再开始训练。单视频`clip_count: 1`只保留工程烟测兼容；它会复制到三个split并在
+summary中写`split_session_overlap: true`。统一配置会拒绝用单视频多clip结果做正式训练。
+发布版validation loader读取`instances_val_sub.json`，生成器同时写
+`instances_valid_sub.json`用于兼容官方二进制命名。
+
+manifest最小结构如下，路径可以是绝对路径或相对manifest文件的路径：
+
+```json
+{
+  "version": 1,
+  "target_animal_count": 2,
+  "sources": [
+    {
+      "name": "day01_train",
+      "split": "train",
+      "video": "/mnt/nas/rat_analyze/SBeA/data/my_project/day01.mp4",
+      "segmentation_json": "/mnt/nas/rat_analyze/SBeA/data/my_project/day01-reviewed.json",
+      "source_frame_count": 9000,
+      "valid_ranges": [[0, 2400], [2700, 9000]],
+      "sampling": "with_replacement",
+      "clip_count": 1800,
+      "clip_length_min": 15,
+      "clip_length_max": 18
+    },
+    {
+      "name": "day02_valid",
+      "split": "valid",
+      "video": "/mnt/nas/rat_analyze/SBeA/data/my_project/day02.mp4",
+      "segmentation_json": "/mnt/nas/rat_analyze/SBeA/data/my_project/day02-reviewed.json",
+      "source_frame_count": 1800,
+      "sampling": "disjoint",
+      "clip_stride": 18,
+      "clip_count": 20,
+      "clip_length_min": 15,
+      "clip_length_max": 18
+    },
+    {
+      "name": "day03_test",
+      "split": "test",
+      "video": "/mnt/nas/rat_analyze/SBeA/data/my_project/day03.mp4",
+      "segmentation_json": "/mnt/nas/rat_analyze/SBeA/data/my_project/day03-reviewed.json",
+      "source_frame_count": 1800,
+      "sampling": "disjoint",
+      "clip_stride": 18,
+      "clip_count": 20,
+      "clip_length_min": 15,
+      "clip_length_max": 18
+    }
+  ]
+}
+```
 
 `training.yolact.labels_json` 应指向人工校正的 SBeA RLE JSON；设为 null 时才会读取当前项目的 `training/yolact_pseudo/all_self_mask.json` 做 self-training。YOLACT 训练保留官方 checkpoint 的 81 类头，mouse 使用 COCO category 1/foreground channel 0，以保证初始权重和新 `model_state.pth` 都能被推理入口严格加载。训练完成后不要在同一输出目录直接改 checkpoint 继续推理；复制 YAML、设置新的 `project.output_dir`，并把需要使用的模型路径改为 `training/yolact_model/model_state.pth`。
 
 如果人工 JSON 只包含所选片段而不是整条原视频，设置 `training.yolact.labels_mask_start_frame: 0` 和 `training.coca.mask_start_frame: 0`；如果 JSON 保留整条视频的绝对帧序列，则通常设为与 `training.frame_start` 相同。视频帧起点和 mask 索引分开配置，不能靠静默截断对齐。
 
-统一 ReID 训练使用 `[reid_manifest, reid_train]`。`training.reid.source_roots` 可列多个目录，每个最终必须共同覆盖 `train/<animal_id>` 和 `val/<animal_id>`；建议每只动物使用单独身份录像，经多视角分割裁剪后合并。社交视频中的模型预测 ID 不能直接当训练真值。manifest 会拒绝重复路径、空类和任一 split 缺类。
+统一 ReID 训练使用 `[reid_dataset, reid_manifest, reid_train]`。推荐在
+`training.reid.sessions` 中把每段完整单鼠多视角录像显式指定为 `train`、`val` 或
+`test`；绝不能把同一连续视频按帧比例随机拆分。每个会话的 `cameras` 键必须与
+`dataset.cameras[].name` 完全一致，拼接顺序也以该列表为准。视频帧起点和mask索引分别用
+`video_start_frame`、`segmentation_start_index` 表示，不能靠静默截断对齐。
 
-统一 DLC 训练使用 `[dlc_dataset, dlc_train]`。`training.dlc.pose_npz` 指向已人工审核的 pose2d NPZ；dataset stage 创建标准 DLC 工程，train stage 保留 DLC 2.2.3/ResNet-50。这里的 `max_iterations` 是本次调用要新增的训练步数，不是包含 checkpoint iteration 的全局目标；例如从 `snapshot-1030000` 做一步烟测必须写 `1`。正式训练的 50,000 步配置写 `50000`。DLC 结束时上游 FIFO 线程可能打印 `CancelledError`，只在主 API 成功且新 snapshot 完整时写成功状态。
+`reid_dataset` 对视频和mask计算SHA-256；视频内容即使复制或改名，也不能再次出现在另一个
+会话中。mask SHA用于断点契约和来源变更检测，但不同视频恰好产生相同RLE几何不会被误报为
+图像泄漏。每个身份必须至少有独立train和val会话；配置了任意test会话时，test也必须覆盖
+全部身份。阶段逐张验证裁剪、保存每会话样本拼图，并拒绝输出目录里的残留旧裁剪。
+
+已有预裁剪数据仍可通过 `training.reid.source_roots` 追加，每个root需要包含
+`train/<animal_id>` 和 `val/<animal_id>`；生成数据和已有root会共同进入manifest。独立test
+不进入默认训练manifest。作者发布包只有每鼠四相机30秒身份视频，没有作者训练CSV所对应的
+每轮72,000张train和18,016张valid图，因此用户自己的动物必须重新采集单鼠多视角录像。
+建议至少先按作者已证明的量级准备每身份约4分钟train、1分钟valid，再增加独立日期/光照的
+test；这不是最低样本数定律，最终仍以自己的学习曲线和留出精度为准。社交视频中的模型预测
+ID不能直接当训练真值。
+
+统一 DLC 训练使用 `[dlc_dataset, dlc_train]`。`training.dlc.pose_npz` 指向已人工审核的 pose2d NPZ；dataset stage 创建标准 DLC 工程，train stage 保留 DLC 2.2.3/ResNet-50。这里的 `max_iterations` 是本次训练的绝对目标步数，必须大于恢复 checkpoint 的步数；例如从 `snapshot-600000` 继续到1,030,000就写 `1030000`，只做一步烟测则写 `600001`，不能写“新增步数1”。模板采用作者预算证据支持的1,030,000步忠实基线，每50,000步保存快照并只用内部valid选模；若通过学习曲线预注册更小预算，必须在实验配置和报告中写明，不能训练后看test决定延长。DLC 结束时上游 FIFO 线程可能打印 `CancelledError`，只在主 API 成功且新 snapshot 完整时写成功状态。
 
 Linux VisTR 训练入口已提供，训练前先把经过人工核验的 tracked RLE mask 与对应视频转换为发布版 YouTube-VIS 数据契约：
 
@@ -209,11 +293,21 @@ python scripts/train_vistr.py \
   --initial-checkpoint /mnt/nas/rat_analyze/SBeA/models/official/checkpoint0014.pth \
   --output-dir /mnt/nas/rat_analyze/SBeA/models/vistr/my_mice \
   --device cuda:0 \
-  --epochs 20 \
-  --batch-size 1
+  --epochs 30 \
+  --batch-size 1 \
+  --workers 8 \
+  --learning-rate 0.0001 \
+  --backbone-learning-rate 0.00001
 ```
 
 恢复训练时将 `--initial-checkpoint` 换成 `--resume-checkpoint <output-dir>/checkpoint.pth`。入口严格复用发布版 VisTR 模型、transform、criterion 和训练 engine；数据转换会拒绝空 mask、尺寸不一致、实例数变化和越界帧。自动推理产生的 mask 只能作为标注起点，正式训练前必须人工校正。
+
+统一入口会把 `dataset.animal_count` 作为 `--instances-per-frame` 传给VisTR：模型
+`num_queries = num_frames × animal_count`，matcher的`num_out`同步更新。作者checkpoint是
+9帧×2鼠；自定义动物数不是2时，从作者任务权重初始化只允许重置query embedding，其余
+权重仍严格加载，resume则禁止改变动物数。新动物数必须完成训练并使用新checkpoint推理；
+推理入口会把checkpoint实例数与配置再次核对，不能直接用作者二鼠权重对三鼠视频静默输出
+两条mask。真实完整模型三鼠构建审计已验证27 queries、matcher=3且757个共享张量加载。
 
 Linux DeepLabCut 训练同样保留官方 ResNet-50/DLC 2.2.3。先由现有 `pose2d` NPZ 和 crop box 建标准 DLC 工程；以下命令可生成初始伪标签工程，但必须在训练前用 DLC 标注工具或等价人工流程校正关键点：
 
@@ -230,16 +324,53 @@ python scripts/build_dlc_training_project.py \
 
 python scripts/train_dlc.py \
   --config /mnt/nas/rat_analyze/SBeA/data/dlc/my_mice/my_mice_pose-annotator-YYYY-MM-DD/config.yaml \
-  --initial-checkpoint-prefix /mnt/nas/rat_analyze/SBeA/models/official/fig2/dlc/snapshot-1030000 \
-  --max-iterations 50000 \
+  --default-backbone-initialization \
+  --max-iterations 1030000 \
   --display-iterations 1000 \
-  --save-iterations 5000 \
+  --save-iterations 50000 \
   --gpu 0
 ```
 
-继续训练时把 `--initial-checkpoint-prefix` 改为 `--resume-checkpoint-prefix <train-dir>/snapshot-N`。TensorFlow 2.10 需要 `LD_LIBRARY_PATH` 包含 Conda 环境的 `lib` 和 `site-packages/torch/lib`；仓库 smoke wrapper 已给出服务器实测写法。训练前务必检查 bodypart 顺序与 YAML 的 `keypoints.names` 完全一致。
+继续训练时把 `--default-backbone-initialization` 改为 `--resume-checkpoint-prefix <train-dir>/snapshot-N`，并把 `--max-iterations` 写成绝对目标步数。不要直接调用原始 `deeplabcut.train_network` 传入完整绝对 `multi_step`：DLC 2.2 恢复后内部调度器接收相对步数，会错误重置学习率。本工程 `scripts/train_dlc.py` 会临时把计划平移（例如600k恢复变成`[[0.002,130000],[0.001,430000]]`），训练后恢复原 `pose_cfg.yaml`，并把原/相对/绝对计划写入 `sbea_dlc_training_summary.json`。恢复后必须查看第一条日志的 `lr` 是否与原绝对计划一致。只有自定义关键点顺序与作者16点模型完全一致、并且明确做迁移学习对照时，才使用 `--initial-checkpoint-prefix <author-snapshot>`。TensorFlow 2.10 需要 `LD_LIBRARY_PATH` 包含 Conda 环境的 `lib` 和 `site-packages/torch/lib`；统一流水线和DLC长训脚本会设置该路径并先确认 `GPU:0`，通用Python导入时出现的CUDA警告不能代替这项预检。训练前务必检查 bodypart 顺序与 YAML 的 `keypoints` 完全一致。
 
-Linux ReID 训练入口已提供。先按 `train/<ID>/*.jpg`、`val/<ID>/*.jpg` 组织一个或多个裁剪数据根目录，再生成固定 manifest：
+Linux ReID 数据准备和训练入口已提供。完整的两只动物、四相机、train/val会话配置见
+`configs/custom_dataset.example.yaml`；单个会话结构如下，每个身份都要另外提供独立val：
+
+```yaml
+training:
+  reid:
+    source_roots: []
+    image_size: 224
+    frame_stride: 1
+    maximum_frames: null
+    sessions:
+      - name: mouse01_day01_train
+        animal_id: mouse_01
+        split: train
+        cameras:
+          top:
+            video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top.mp4
+            segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top_masks.json
+            video_start_frame: 0
+            segmentation_start_index: 0
+          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front_masks.json}
+          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left_masks.json}
+          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right_masks.json}
+```
+
+先构建裁剪和固定train/val manifest，再训练：
+
+```bash
+python scripts/run_pipeline.py \
+  --config configs/custom_dataset.yaml \
+  --device cuda:0 \
+  --stages reid_dataset,reid_manifest,reid_train
+```
+
+生成结果位于 `training/reid_dataset/{train,val,test}/<animal_id>`，每个会话同时保存
+`summaries/<split>/<animal_id>/<session>.json` 和
+`visualizations/<split>/<animal_id>/<session>_samples.jpg`；数据集总摘要记录相机顺序、各split
+会话/裁剪数及输入指纹。只有需要兼容已有预裁剪目录时，才单独生成manifest：
 
 ```bash
 python scripts/build_reid_manifest.py \
@@ -255,12 +386,71 @@ python scripts/train_reid.py \
   --manifest /mnt/nas/rat_analyze/SBeA/data/reid/manifest.csv \
   --output-dir /mnt/nas/rat_analyze/SBeA/models/reid/my_mice_b4 \
   --device cuda:0 \
-  --epochs 20 \
-  --batch-size 16 \
-  --initial-checkpoint /mnt/nas/rat_analyze/SBeA/models/official/fig3/id_50cm/reidmodel-body-test20220803-multi-True-effnet.pt
+  --epochs 60 \
+  --batch-size 64 \
+  --workers 8 \
+  --prefetch-factor 4 \
+  --checkpoint-every 5 \
+  --amp --channels-last --allow-tf32 --cudnn-benchmark \
+  --learning-rate 0.0001 \
+  --backbone-learning-rate 0.00001 \
+  --weight-decay 0.0001 \
+  --label-smoothing 0.1 \
+  --no-horizontal-flip \
+  --imagenet-checkpoint /mnt/nas/rat_analyze/SBeA/models/backbones/efficientnet-b4-6ed6700e.pth
 ```
 
-恢复训练时改用 `--resume-checkpoint <output-dir>/last_training_checkpoint.pt`，不要同时传 `--initial-checkpoint`。训练 checkpoint 保存模型、优化器、epoch、类别顺序、历史和初始权重来源；`best_model_state.pt`/`final_model_state.pt` 是可由现有 ReID 推理严格加载的纯 state-dict。训练 summary 中的 `class_names` 顺序必须原样写入自定义 YAML 的 `identity.class_names`。
+上述加速组合在RTX 4090 D、同一公开manifest和相同batch 64上实测比FP32快约1.71倍，且
+峰值显存约降低46%。不要仅为“占满显存”增大batch；batch变化会改变优化语义，需要作为新候选
+重新走valid选模。`checkpoint-every 5`不减少训练轮数或每轮指标，只让完整优化器断点每5轮写盘，
+最终轮仍强制保存；需要每轮可恢复时设回1。AMP不用于valid选模：训练器把每轮权重复制到独立
+FP32 contiguous模型后计算valid并保存best，摘要必须包含
+`selection_inference_contract=fp32_contiguous_deployment_v1`。公开1,800张valid实测AMP和FP32有
+213张预测不同，不能把AMP指标当正式精度。每次训练应打开`reid_training_curve.png`检查过拟合。
+
+恢复训练时把 `--imagenet-checkpoint` 改用 `--resume-checkpoint <output-dir>/last_training_checkpoint.pt`，四种初始化来源只能选择一个。训练 checkpoint 保存模型、优化器、epoch、类别顺序、历史、完整超参数和初始权重来源；`best_model_state.pt`/`final_model_state.pt` 是可由现有 ReID 推理严格加载的纯 state-dict。训练 summary 中的 `class_names` 顺序必须原样写入自定义 YAML 的 `identity.class_names`。上述配置是当前有证据的修复基线，不保证对所有场地最优；至少再建立“冻结骨干”和“更低骨干学习率”两个独立输出目录，只能用同一valid manifest比较。
+
+每个候选先对同一valid清单运行 `evaluate_reid_manifest.py --split val`。通用选择器只接受valid摘要、要求相同manifest和类别顺序，并输出CSV、选模图、报告和选中checkpoint路径：
+
+```bash
+sbea-reid-select \
+  --candidate freeze=/mnt/nas/rat_analyze/SBeA/experiments/reid/freeze/evaluation_valid/evaluation_summary.json \
+  --candidate low_backbone=/mnt/nas/rat_analyze/SBeA/experiments/reid/low_backbone/evaluation_valid/evaluation_summary.json \
+  --candidate stronger_reg=/mnt/nas/rat_analyze/SBeA/experiments/reid/stronger_reg/evaluation_valid/evaluation_summary.json \
+  --minimum-macro-top1 0.90 \
+  --output-dir /mnt/nas/rat_analyze/SBeA/experiments/reid/selection
+```
+
+`0.90`是教程示例门槛，正式值必须在看test前按实验用途预注册。选模完成后才生成独立test
+清单并对选中模型运行一次。若test原始视频没有预先放入训练YAML，先对每只动物的完整test
+会话运行一次显式裁剪（四个列表的顺序必须和相机配置一致）：
+
+```bash
+python scripts/create_reid_crops.py \
+  --videos /data/test/mouse_01/top.mp4 /data/test/mouse_01/front.mp4 /data/test/mouse_01/left.mp4 /data/test/mouse_01/right.mp4 \
+  --segmentations /data/test/mouse_01/top_masks.json /data/test/mouse_01/front_masks.json /data/test/mouse_01/left_masks.json /data/test/mouse_01/right_masks.json \
+  --output-dir /mnt/nas/rat_analyze/SBeA/data/reid/test_crops \
+  --record mouse01_day03_test --animal-id mouse_01 --split test
+```
+
+对其余身份重复，且不能复用train/val来源。评价器会把split写入摘要，test摘要无法传给上面的
+选择器：
+
+```bash
+python scripts/build_reid_manifest.py \
+  --source-root /mnt/nas/rat_analyze/SBeA/data/reid/test_crops \
+  --split test \
+  --output /mnt/nas/rat_analyze/SBeA/data/reid/test_manifest.csv
+
+CHECKPOINT="$(< /mnt/nas/rat_analyze/SBeA/experiments/reid/selection/selected_checkpoint.txt)"
+python scripts/evaluate_reid_manifest.py \
+  --checkpoint "$CHECKPOINT" \
+  --manifest /mnt/nas/rat_analyze/SBeA/data/reid/test_manifest.csv \
+  --split test \
+  --split-policy "independent date and arena test; never used for selection" \
+  --output-root /mnt/nas/rat_analyze/SBeA/experiments/reid/evaluation_test \
+  --device cuda:0 --batch-size 64 --workers 8
+```
 
 官方 ReID 的输入契约已恢复：同一轨迹在各相机中的实例 mask 分别取严格非零边界、resize 到 224×224，按配置相机顺序横向拼接后再 resize 到 224×224，最后使用 ImageNet mean/std。相机顺序和跨视角实例 mapping 必须与产生 3D 的 pose/mask 完全同源；不能把另一轮分割 JSON 与已有 mapping 混用。`mouse_01` 等自定义 ID 不在官方 A1–A10 checkpoint 中，必须用自己的单鼠多视角身份视频重新制作训练集并训练新分类头，不能把未知 ID 强行映射到官方类别。
 
@@ -302,13 +492,15 @@ pipeline:
     - behavior_l2_init
     - behavior_l2_aca
     - behavior_map
+    - behavior_consensus
 ```
 
 默认 `social_features` 读取当前项目 identity stage 的 `*-model-id3d.mat`。如果需要用新的行为参数独立复验已经验收的3D结果，可设置绝对路径 `behavior.social_features.input_id3d` 并使用新的 `project.output_dir`，无需复制大MAT文件。该路径进入manifest SHA-256：修改输入后对旧输出执行resume会在任何stage运行前拒绝，不能把另一版身份3D与旧行为图谱混用。
 
 900帧 temporal Viterbi id3d 已从该入口真实生成13维社会特征、674个L1片段、85个连续L2模块、精确 `85×85` DTAK、8个行为簇和12条有向转换边；movement/speed/distance ACA分别在6/7/4轮收敛，segment DTAK明确使用 `cuda:0`。这个 `k=4` 只适用于30秒工程验收，不能替代下述正式长记录 `k=20`。
 
-行为参数分为 `behavior.l1`、`behavior.l2` 和 `behavior.map`。完整阶段顺序为：
+行为参数分为 `behavior.l1`、`behavior.l2`、`behavior.map` 和可选的
+`behavior.consensus`。正式长记录推荐把共识阶段放在单seed忠实基线之后：
 
 ```yaml
 pipeline:
@@ -322,11 +514,28 @@ pipeline:
     - behavior_l2_init
     - behavior_l2_aca
     - behavior_map
+    - behavior_consensus
 ```
 
 `behavior.map.parameter_scope` 必须记录参数用途，例如正式长记录或 30 秒短窗适配。统一入口逐阶段校验 summary 和非空产物；ACA 出现空类、实际类数不足、目标非有限或覆盖错误时返回 2。是否在官方迭代上限内达到固定点单独记录为 `all_converged`；发布版达到上限后会返回最后一次有效结果，需要严格固定点时使用 `--require-convergence`。
 
 官方行为分解的 `k=20` 针对每批 9,000 帧长记录。30 秒/900 帧测试中它会在 ACA 第一次迭代产生空类，不能靠吞错继续；本项目的短窗验收显式使用 `k=4`，三模态才全部收敛。自定义正式数据应优先保留 9,000 帧 batch 和 `k=20`，短视频仅在配置中明确降低类数，并把结果标注为短窗适配，不能与官方长窗 atlas 直接比较。
+
+正式行为图谱还必须跨随机种子验证。`behavior.consensus.seeds`必须是至少3个互异整数且
+数量为奇数，并包含`behavior.map.random_seed`；统一runner会复用基线seed，只计算其余
+成员。成员各自记录社会特征/L2输入SHA-256并支持成员级断点续跑。使用
+`evaluate_behavior_stability.py`比较逐帧ARI/NMI、
+L2模块边界F1和最终行为转换边界F1；簇编号置换不会影响ARI。如果官方式单seed
+DTAK→UMAP→density/watershed不稳定，可在保留全部单seed基线后使用
+`build_behavior_consensus.py`构建奇数seed共分配共识。共识层不替换DTAK，只将多个官方式
+标签做确定性平均链接，并输出留一seed共识ARI、输入哈希、总览图和转换图。完整命令和
+门禁说明见`docs/CUSTOM_DATA_END_TO_END.md`第11.1节。
+
+5个seed可用于开发烟测，但正式长记录模板使用15个固定seed。公开27,000帧实测5成员最差
+留一ARI为`0.868949`、9成员为`0.891439`，都按0.9门禁返回2；保持同一官方单seed算法扩展
+到15成员后为`0.958135`并通过。自定义数据仍必须独立复测；若15成员仍低于0.9，应增加
+录像长度或重新检查行为特征/切分，不能继续盲加seed或降低门限后声称稳定。30秒工程片段
+通常不足以通过这项统计门禁，视觉/3D验收与长记录行为稳定性应分别报告。
 
 统一输出目录包含：
 
@@ -338,6 +547,8 @@ training/yolact_dataset/{images,annotations}
 training/yolact_model/{last_training_checkpoint,model_state}.pth
 training/coca_dataset/annotations/instances_{train,valid,test}_sub.json
 training/vistr_model/checkpoint.pth
+training/reid_dataset/{train,val,test}/<animal_id>/*.jpg
+training/reid_dataset/visualizations/<split>/<animal_id>/*_samples.jpg
 training/reid_manifest/manifest.csv
 training/reid_model/{last_training_checkpoint,best_model_state,final_model_state}.pt
 training/dlc_project/<project>/config.yaml
@@ -346,11 +557,15 @@ segmentation/*.json
 pose2d/*.npz and *.csv
 identity/*.csv
 reconstruction/*-raw3d.mat, *-rot3d.mat, *-id3d.mat, *.npz
+identity/*-id3d.mat, *-model-id3d.mat, identity_predictions.npz
 stages/behavior_l1/l1_*.npz, l1_segments.csv
 stages/behavior_l2_init/l2_initial_*.npz
 stages/behavior_l2_aca/l2_*.npz, l2_segments.csv
 stages/behavior_map/dtak_similarity.npy, clusters.csv, transition_edges.csv
 stages/behavior_map/behavior_atlas.png, behavior_graph.png
+stages/behavior_consensus/consensus_{coassignment,embedding}.npy
+stages/behavior_consensus/consensus_labels.npz, clusters.csv, transition_edges.csv
+stages/behavior_consensus/behavior_consensus_{overview,graph}.png
 ```
 
 每阶段只有在输出非空、形状和数值检查通过后才写成功状态。失败保留日志和已有产物，`resume: true` 仅跳过已校验成功的阶段。

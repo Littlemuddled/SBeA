@@ -30,8 +30,15 @@ def main() -> int:
     assert np.all(clip.visible_masks <= clip.full_masks)
     union = clip.visible_masks.any(axis=1)
     assert np.all(clip.visible_masks.sum(axis=1)[union] == 1)
+    replicated = synthesize_coca_clip(
+        frames, masks[:, :1], np.full_like(frames[0], 30), target_animal_count=2
+    )
+    assert replicated.visible_masks.shape == (length, 2, height, width)
+    assert np.all(replicated.visible_masks.sum(axis=(2, 3)) > 0)
+    assert replicated.overlap_pixels.max() > 0
     print({"success": True, "max_overlap": int(clip.overlap_pixels.max()),
-           "min_visible_pixels": int(clip.visible_masks.sum(axis=(2, 3)).min())})
+           "min_visible_pixels": int(clip.visible_masks.sum(axis=(2, 3)).min()),
+           "single_source_target_animals": int(replicated.visible_masks.shape[1])})
     return 0
 
 

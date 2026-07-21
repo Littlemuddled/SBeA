@@ -1,4 +1,9 @@
-"""Linux implementation of the released SBeA multi-view ReID preprocessing."""
+"""SBeA 多视角身份裁剪、分类结果解码和时间连续性修正的 Linux 实现。
+
+输入分割保持作者RLE和track顺序；每帧身份状态必须是动物ID的一一排列，不能让两条track
+获得同一身份。小规模动物数使用精确全排列Viterbi，大规模使用确定性beam候选，二者都联合
+EfficientNet发射概率、三维运动和切换代价，并保存独立逐帧分类作为诊断。
+"""
 
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ from scipy.optimize import linear_sum_assignment
 
 
 def clahe_bgr(image: np.ndarray) -> np.ndarray:
-    """Match ``create_id_dataset.hisEqulColor`` from the released extension."""
+    """复现发布扩展的 ``create_id_dataset.hisEqulColor`` CLAHE颜色增强。"""
     ycrcb = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
     channels = list(cv2.split(ycrcb))
     channels[0] = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(channels[0])
@@ -46,11 +51,9 @@ def crop_view(frame: np.ndarray, mask: np.ndarray, image_size: tuple[int, int]) 
     ys, xs = np.nonzero(mask)
     if not len(xs):
         raise RuntimeError("Cannot crop an empty union mask")
-    # Although the extension exposes ``hisEqulColor``, its released whole-body
-    # worker does not call it: the reference JPGs use the raw BGR pixels.
+    # 扩展虽暴露hisEqulColor，但发布版whole-body worker没有调用；参考JPG使用原始BGR。
     masked = np.where(mask[:, :, None], frame, 0).astype(np.uint8)
-    # The released Cython code obtains max coordinates from np.where and uses
-    # them directly as the exclusive NumPy slice endpoints.
+    # 发布Cython直接把np.where最大坐标当NumPy排他切片终点；这里忠实保留该边界语义。
     cropped = masked[int(ys.min()) : int(ys.max()), int(xs.min()) : int(xs.max())]
     if cropped.size == 0:
         raise RuntimeError("Degenerate identity crop")
@@ -93,7 +96,7 @@ def _beam_identity_candidates(
     current_positions: np.ndarray | None,
     maximum_candidates: int,
 ) -> np.ndarray:
-    """Build deterministic candidate permutations without enumerating N! states."""
+    """不枚举N!全状态，构造可复现的匈牙利、运动和两两交换候选排列。"""
     identity_count = log_probabilities.shape[0]
     seeds: list[np.ndarray] = [
         _hungarian_identity_state(-log_probabilities)
@@ -124,8 +127,7 @@ def _beam_identity_candidates(
     states = np.stack(list(unique.values()))
     emissions = _identity_state_emission(log_probabilities, states)
     if len(states) > maximum_candidates:
-        # Always retain the current per-frame Hungarian optimum; rank the rest
-        # by the same emission objective with stable deterministic tie handling.
+        # 永远保留当前帧匈牙利最优，其余按同一发射目标稳定排序，平局也保持确定性。
         order = np.argsort(-emissions, kind="stable")
         best_key = tuple(map(int, seeds[0]))
         best_index = list(unique).index(best_key)
@@ -234,7 +236,7 @@ def correct_identity_sequence(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[
     np.ndarray, np.ndarray, np.ndarray, dict[str, object] | None
 ]:
-    """Enforce one identity per track using the released temporal correction rule."""
+    """按发布版前向修正或Viterbi/beam时序规则，强制每帧track与身份一一对应。"""
     restricted = np.asarray(probabilities[:, :, configured_classes], dtype=np.float64)
     frame_count, track_count, identity_count = restricted.shape
     if track_count != identity_count or identity_count != len(animal_ids):

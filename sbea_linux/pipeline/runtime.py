@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +16,34 @@ from typing import Any
 from sbea_linux.config import ConfigurationError, PipelineConfig
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+def _resolve_project_root() -> Path:
+    """解析官方源码仓库根目录。
+
+    可编辑安装时包文件就在仓库内，可直接向上定位；wheel 安装时必须通过
+    ``SBEA_CODE_ROOT`` 指向完整源码检出。这里只解析路径，不在 import 阶段
+    报错，因而 ``sbea --help`` 和纯配置校验不依赖官方模型源码。
+    """
+
+    configured = os.environ.get("SBEA_CODE_ROOT")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+PROJECT_ROOT = _resolve_project_root()
+
+
+def validate_project_root() -> Path:
+    """确认运行阶段所需的官方源码和 Python 辅助脚本均可见。"""
+
+    required = (PROJECT_ROOT / "scripts", PROJECT_ROOT / "SBeA_tracker")
+    missing = [path for path in required if not path.is_dir()]
+    if missing:
+        raise RuntimeError(
+            "SBeA source checkout is unavailable. Set SBEA_CODE_ROOT to the repository "
+            f"root; missing: {missing[0]}"
+        )
+    return PROJECT_ROOT
 
 
 def atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -67,6 +95,12 @@ def run_command(
     """
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    child_environment = os.environ.copy()
+    if environment is not None:
+        child_environment.update(environment)
+    # 长时间 GPU 训练重定向到文件时，CPython 默认采用块缓冲，可能数十分钟看不到
+    # 进度。只改变 stdout 刷新方式，不改变随机种子、CUDA或模型计算。
+    child_environment.setdefault("PYTHONUNBUFFERED", "1")
     with log_path.open("w", encoding="utf-8") as log:
         log.write("command=" + " ".join(command) + "\n")
         log.flush()
@@ -76,7 +110,7 @@ def run_command(
             stdout=log,
             stderr=subprocess.STDOUT,
             check=True,
-            env=environment,
+            env=child_environment,
         )
 
 

@@ -14,6 +14,10 @@ import cv2
 import numpy as np
 import torch
 from pycocotools import mask as mask_util
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from sbea_linux.inference.yolact_checkpoint import load_yolact_state_dict
 from scipy.optimize import linear_sum_assignment
 
 
@@ -94,7 +98,7 @@ def main() -> int:
     # eval.py injects this runtime-only flag before calling postprocess.
     cfg.mask_proto_debug = False
     net = Yolact()
-    state_dict = torch.load(args.checkpoint, map_location="cpu")
+    state_dict, checkpoint_metadata = load_yolact_state_dict(args.checkpoint)
     load_result = net.load_state_dict(state_dict, strict=True)
     net.to(device).eval()
     net.detect.use_fast_nms = True
@@ -142,6 +146,7 @@ def main() -> int:
         "video": str(args.video),
         "frame": args.frame,
         "checkpoint": str(args.checkpoint),
+        "checkpoint_metadata": checkpoint_metadata,
         "load_result": str(load_result),
         "config": cfg.name,
         "input_size": [height, width],

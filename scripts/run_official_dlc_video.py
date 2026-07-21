@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 from pycocotools import mask as mask_util
 
+from sbea_linux.inference.dlc_tensorflow import configure_tensorflow_cuda, decode_dlc_predictions
 from run_official_dlc_crop import KEYPOINT_NAMES, square_crop
 
 
@@ -41,39 +42,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def decode_predictions(
-    part_logits: np.ndarray,
-    locref: np.ndarray,
-    crop_boxes: np.ndarray,
-    crop_size: int,
-    locref_stdev: float,
-    keypoint_count: int,
-) -> np.ndarray:
-    heatmaps = 1.0 / (1.0 + np.exp(-part_logits))
-    offsets = locref.reshape(*locref.shape[:3], -1, 2) * locref_stdev
-    if heatmaps.shape[-1] != keypoint_count:
-        raise RuntimeError(f"Configured {keypoint_count} keypoints, model returned {heatmaps.shape}")
-    stride_y = crop_size / heatmaps.shape[1]
-    stride_x = crop_size / heatmaps.shape[2]
-    output = np.empty((heatmaps.shape[0], keypoint_count, 3), dtype=np.float32)
-    for sample in range(heatmaps.shape[0]):
-        x1, y1, x2, y2 = crop_boxes[sample]
-        crop_width = x2 - x1
-        crop_height = y2 - y1
-        for keypoint in range(keypoint_count):
-            flat_index = int(np.argmax(heatmaps[sample, :, :, keypoint]))
-            grid_y, grid_x = np.unravel_index(flat_index, heatmaps.shape[1:3])
-            offset_x, offset_y = offsets[sample, grid_y, grid_x, keypoint]
-            network_x = (grid_x + 0.5) * stride_x + float(offset_x)
-            network_y = (grid_y + 0.5) * stride_y + float(offset_y)
-            output[sample, keypoint] = (
-                x1 + network_x / crop_size * crop_width,
-                y1 + network_y / crop_size * crop_height,
-                heatmaps[sample, grid_y, grid_x, keypoint],
-            )
-    return output
-
-
 def write_dlc_csv(
     path: Path, points: np.ndarray, instance: int, keypoint_names: list[str]
 ) -> None:
@@ -96,9 +64,16 @@ def main() -> int:
         )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "1")
+    tensorflow_cuda = configure_tensorflow_cuda()
     import tensorflow as tf
 
     tf.compat.v1.disable_eager_execution()
+    gpu_devices = tf.config.list_physical_devices("GPU")
+    if not gpu_devices:
+        raise RuntimeError(
+            "TensorFlow未识别GPU；拒绝在CPU上生成DLC结果。"
+            f" 动态库状态={tensorflow_cuda}"
+        )
     segmentation = json.loads(args.segmentation_json.read_text(encoding="utf-8"))
     segmentations = segmentation["annotations"][0]["segmentations"]
     keypoint_names = (
@@ -156,7 +131,7 @@ def main() -> int:
         part_logits, locref = session.run(
             [part_logits_tensor, locref_tensor], feed_dict={input_tensor: network_input}
         )
-        decoded = decode_predictions(
+        decoded = decode_dlc_predictions(
             part_logits,
             locref,
             np.asarray(pending_boxes),
@@ -237,7 +212,8 @@ def main() -> int:
         "locref_stdev_source": "DeepLabCut 2.x default; official pose_cfg.yaml is absent",
         "graph_input_tensor": input_tensor.name,
         "tensorflow": tf.__version__,
-        "gpu_devices": [device.name for device in tf.config.list_physical_devices("GPU")],
+        "gpu_devices": [device.name for device in gpu_devices],
+        "tensorflow_cuda": tensorflow_cuda,
     }
     (args.output_dir / "dlc_video_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"

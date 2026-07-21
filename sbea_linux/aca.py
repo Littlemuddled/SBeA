@@ -1,4 +1,9 @@
-"""Line-by-line Python primitives from the released ACA initialization MATLAB code."""
+"""SBeA 发布版 ACA 初始化、前向递推和回溯的逐式 Python 迁移。
+
+实现对应 ``conPropSimSlow/cluSc/mergeDP/segIniR/dtaksFord/acaFordSlow/acaBackSlow``。
+Numba和CUDA路径只加速独立段对的DTAK及ACA动态规划，NumPy reference始终保留用于逐项
+数值对照；不能把ACA替换成普通聚类或把官方DTAK替换成DTW。
+"""
 
 from __future__ import annotations
 
@@ -29,7 +34,7 @@ def _con_prop_sim_slow(kernel: np.ndarray, maximum_width: int) -> np.ndarray:
 
 
 def con_prop_sim(kernel: np.ndarray, maximum_width: int) -> np.ndarray:
-    """Match ``conPropSimSlow.m`` including its final upper-triangle symmetrization."""
+    """复现 ``conPropSimSlow.m``，包括最后只取上三角再对称化的原始行为。"""
     kernel = np.asarray(kernel, dtype=np.float64)
     if kernel.ndim != 2 or kernel.shape[0] != kernel.shape[1] or kernel.shape[0] == 0:
         raise ValueError("kernel must be a non-empty square matrix")
@@ -41,7 +46,7 @@ def con_prop_sim(kernel: np.ndarray, maximum_width: int) -> np.ndarray:
 def spectral_cluster(
     similarity: np.ndarray, cluster_count: int, repetitions: int, random_seed: int
 ) -> np.ndarray:
-    """Match ``cluSc.m`` normalized spectral embedding followed by repeated k-means."""
+    """复现 ``cluSc.m``：归一化谱嵌入后执行多次初始化的KMeans。"""
     similarity = np.asarray(similarity, dtype=np.float64)
     degree = similarity.sum(axis=1)
     if np.any(degree <= 0):
@@ -63,7 +68,7 @@ def spectral_cluster(
 def aca_back(
     cluster_count: int, optimal_start: np.ndarray, optimal_class: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Zero-based translation of ``acaBackSlow.m``."""
+    """把 ``acaBackSlow.m`` 的一基回溯严格转换为Python零基半开分段。"""
     optimal_start = np.asarray(optimal_start, dtype=np.int64).reshape(-1)
     optimal_class = np.asarray(optimal_class, dtype=np.int64).reshape(-1)
     if optimal_start.shape != optimal_class.shape:
@@ -91,7 +96,7 @@ def merge_dp(
     minimum_length: int,
     maximum_length: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Match released ``mergeDP.m``, including its written update condition."""
+    """复现发布版 ``mergeDP.m``，包括源码实际写出的目标更新条件。"""
     frame_labels = np.asarray(frame_labels, dtype=np.int64).reshape(-1)
     if frame_labels.size == 0 or np.any((frame_labels < 0) | (frame_labels >= cluster_count)):
         raise ValueError("frame labels are empty or out of range")
@@ -115,7 +120,7 @@ def merge_dp(
                     if start == 0
                     else optimal_objective[start - 1] + selected_distance
                 )
-                # This is intentionally nMi < optObj(end), exactly as released.
+                # 这里有意保留发布源码的nMi < optObj(end)，不按推测改成objective比较。
                 if minimum_length < optimal_objective[end] or optimal_objective[end] < 0:
                     optimal_objective[end] = objective
                     optimal_start[end] = start
@@ -132,6 +137,7 @@ def propagative_initialization(
     kmeans_repetitions: int,
     random_seed: int,
 ) -> dict[str, np.ndarray]:
+    """先做传播谱聚类和mergeDP；类别不全时按官方segIniR进入可审计随机回退。"""
     propagated = con_prop_sim(kernel, maximum_length // 2)
     frame_labels = spectral_cluster(
         propagated, cluster_count, kmeans_repetitions, random_seed
@@ -162,7 +168,7 @@ def propagative_initialization(
 
 
 def segment_dtak_kernel_reference(kernel: np.ndarray, starts: np.ndarray) -> np.ndarray:
-    """Slow NumPy reference for the segment-level ``dtaksFord`` T matrix."""
+    """段级 ``dtaksFord`` T矩阵的慢速NumPy参考实现，用于验证所有加速路径。"""
     kernel = np.asarray(kernel, dtype=np.float64)
     starts = np.asarray(starts, dtype=np.int64).reshape(-1)
     segment_count = starts.size - 1
@@ -227,7 +233,7 @@ def _segment_dtak_kernel_torch(
     device: str,
     batch_size: int = 65536,
 ) -> np.ndarray:
-    """Run independent segment-pair DTAK recurrences in float64 on CUDA."""
+    """在CUDA上以float64批量执行相互独立的段对DTAK递推。"""
     import torch
 
     torch_device = torch.device(device)
@@ -298,7 +304,7 @@ def _segment_dtak_kernel_torch(
 def segment_dtak_kernel(
     kernel: np.ndarray, starts: np.ndarray, device: str = "cpu"
 ) -> np.ndarray:
-    """Exact segment DTAK recurrence compiled with Numba for long recordings."""
+    """长录像段对DTAK入口；CPU走Numba，CUDA走同公式float64批递推。"""
     kernel = np.ascontiguousarray(np.asarray(kernel, dtype=np.float64))
     starts = np.ascontiguousarray(np.asarray(starts, dtype=np.int64).reshape(-1))
     if (
@@ -326,7 +332,7 @@ def random_initialization(
     random_seed: int,
     maximum_attempts: int = 1000,
 ) -> tuple[np.ndarray, np.ndarray, int]:
-    """Match ``segIniR.m`` random segments, DTAK segment kernel, and spectral labels."""
+    """复现 ``segIniR.m``：随机合法分段、段DTAK核、谱聚类并拒绝空类别。"""
     n = np.asarray(kernel).shape[0]
     rng = np.random.default_rng(random_seed)
     for attempt in range(1, maximum_attempts + 1):
@@ -361,7 +367,7 @@ def aca_forward_reference(
     cluster_count: int,
     maximum_length: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Translate the no-local-constraint branch of ``acaFordSlow.m``."""
+    """复现 ``acaFordSlow.m`` 的无局部约束分支，作为可读数值参考。"""
     kernel = np.asarray(kernel, dtype=np.float64)
     starts = np.asarray(starts, dtype=np.int64).reshape(-1)
     segment_labels = np.asarray(segment_labels, dtype=np.int64).reshape(-1)
@@ -554,7 +560,7 @@ def aca_forward(
     cluster_count: int,
     maximum_length: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Exact no-local-constraint ACA forward recurrence compiled with Numba."""
+    """用Numba编译无局部约束ACA前向递推，返回值必须与reference逐项一致。"""
     kernel = np.ascontiguousarray(np.asarray(kernel, dtype=np.float64))
     starts = np.ascontiguousarray(np.asarray(starts, dtype=np.int64).reshape(-1))
     segment_labels = np.ascontiguousarray(
@@ -591,7 +597,7 @@ def aligned_cluster_analysis(
     maximum_iterations: int = 30,
     segment_device: str = "cpu",
 ) -> dict[str, np.ndarray]:
-    """Match one-level ``segAca`` iteration using the released slow recurrences."""
+    """执行一层官方 ``segAca`` 迭代，并记录目标、切分、类别及是否收敛。"""
     starts = np.asarray(starts, dtype=np.int64).reshape(-1)
     segment_labels = np.asarray(segment_labels, dtype=np.int64).reshape(-1)
     objectives = []

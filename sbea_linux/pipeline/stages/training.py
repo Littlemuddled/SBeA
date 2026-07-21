@@ -5,10 +5,13 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+import cv2
 
 from sbea_linux.config import ConfigurationError, PipelineConfig
 from sbea_linux.pipeline.runtime import (
@@ -126,9 +129,14 @@ def run_yolact_train(config: PipelineConfig, device: str, resume: bool) -> None:
             return
     command = [
         sys.executable, str(ROOT / "scripts" / "train_yolact.py"),
-        "--dataset-root", str(config.output_dir / "training" / "yolact_dataset"),
+        "--dataset-root", str(
+            parameters.get("dataset_root")
+            or config.output_dir / "training" / "yolact_dataset"
+        ),
         "--output-dir", str(stage_root), "--device", device,
         "--iterations", str(parameters.get("iterations", 1)),
+        "--save-interval", str(parameters.get("save_interval", 1000)),
+        "--print-interval", str(parameters.get("print_interval", 20)),
         "--batch-size", str(parameters.get("batch_size", 2)),
         "--workers", str(parameters.get("workers", 0)),
         "--learning-rate", str(parameters.get("learning_rate", 1e-4)),
@@ -136,12 +144,18 @@ def run_yolact_train(config: PipelineConfig, device: str, resume: bool) -> None:
         "--weight-decay", str(parameters.get("weight_decay", 5e-4)),
         "--random-seed", str(parameters.get("random_seed", 42)),
     ]
-    if parameters.get("training_initial_checkpoint"):
+    internal_resume = stage_root / "last_training_checkpoint.pth"
+    if resume and internal_resume.is_file():
+        command += ["--resume-checkpoint", str(internal_resume)]
+    elif parameters.get("training_initial_checkpoint"):
         command += ["--initial-checkpoint", str(parameters["training_initial_checkpoint"])]
     elif parameters.get("training_resume_checkpoint"):
         command += ["--resume-checkpoint", str(parameters["training_resume_checkpoint"])]
     else:
-        command += ["--initial-checkpoint", str(parameters["checkpoint"])]
+        # 配置校验已确保这是显式选择，不能把伪标签教师权重偷偷当训练初值。
+        command.append("--random-initialization")
+        if parameters.get("backbone_checkpoint"):
+            command += ["--backbone-checkpoint", str(parameters["backbone_checkpoint"])]
     started = time.time()
     run_command(command, stage_root / "logs" / "yolact_train.log")
     summary = checked_summary(summary_path, {"success": True})
@@ -163,10 +177,33 @@ def run_coca_dataset(config: PipelineConfig, resume: bool) -> None:
     stage_root = config.output_dir / "training" / "coca_dataset"
     status_path = stage_root / "status.json"
     summary_path = stage_root / "coca_summary.json"
-    expected = {"success": True, "frame_count": clip_length,
-                "animal_count": config.raw["dataset"]["animal_count"]}
-    if "clip_count" in parameters:
-        expected["clip_count"] = clip_count
+    source_manifest_value = parameters.get("source_manifest")
+    background_sample_count = int(parameters.get("background_sample_count", 120))
+    minimum_visible_fraction = float(
+        parameters.get(
+            "minimum_visible_mask_fraction", 0.10 if source_manifest_value else 0.0
+        )
+    )
+    maximum_trajectory_attempts = int(
+        parameters.get("maximum_trajectory_attempts", 16)
+    )
+    expected = {
+        "success": True,
+        "animal_count": config.raw["dataset"]["animal_count"],
+        "source_mode": "session_manifest" if source_manifest_value else "legacy_single_video",
+    }
+    if source_manifest_value:
+        expected.update(
+            {
+                "background_mode": "source_session_sampled_masked_median",
+                "background_sample_count_requested": background_sample_count,
+                "minimum_visible_mask_fraction_configured": minimum_visible_fraction,
+            }
+        )
+    if not source_manifest_value:
+        expected["frame_count"] = clip_length
+        if "clip_count" in parameters:
+            expected["clip_count"] = clip_count
     if resume and status_path.is_file():
         status = json.loads(status_path.read_text(encoding="utf-8"))
         if status.get("success") is True:
@@ -174,39 +211,63 @@ def run_coca_dataset(config: PipelineConfig, resume: bool) -> None:
             checked_output_files(stage_root, summary)
             print("resume: validated COCA dataset outputs")
             return
-    segmentation_value = parameters.get("segmentation_json")
-    segmentation = (
-        Path(segmentation_value) if segmentation_value
-        else config.output_dir / "training" / "yolact_pseudo" / "all_self_mask.json"
-    )
-    mask_start = (
-        int(parameters.get("mask_start_frame", start)) if segmentation_value else 0
-    )
-    if not segmentation.is_file():
-        raise RuntimeError(f"COCA requires YOLACT pseudo-label output: {segmentation}")
     command = [
         sys.executable, str(ROOT / "scripts" / "generate_coca_vis_dataset.py"),
-        "--video", str(camera["video"]),
-        "--segmentation-json", str(segmentation),
         "--output-dir", str(stage_root),
-        "--start-frame", str(start),
-        "--mask-start-frame", str(mask_start),
-        "--frame-count", str(clip_length),
-        "--clip-count", str(clip_count),
-        "--clip-stride", str(clip_stride),
-        "--validation-fraction", str(parameters.get("validation_fraction", 0.1)),
-        "--test-fraction", str(parameters.get("test_fraction", 0.1)),
         "--random-seed", str(parameters.get("random_seed", 42)),
         "--category-name", str(parameters["category_name"]),
+        "--target-animal-count", str(config.raw["dataset"]["animal_count"]),
+        "--background-sample-count", str(background_sample_count),
+        "--minimum-visible-mask-fraction", str(minimum_visible_fraction),
+        "--maximum-trajectory-attempts", str(maximum_trajectory_attempts),
     ]
+    if source_manifest_value:
+        command += ["--source-manifest", str(source_manifest_value)]
+    else:
+        segmentation_value = parameters.get("segmentation_json")
+        segmentation = (
+            Path(segmentation_value) if segmentation_value
+            else config.output_dir / "training" / "yolact_pseudo" / "all_self_mask.json"
+        )
+        mask_start = (
+            int(parameters.get("mask_start_frame", start)) if segmentation_value else 0
+        )
+        if not segmentation.is_file():
+            raise RuntimeError(f"COCA requires YOLACT pseudo-label output: {segmentation}")
+        command += [
+            "--video", str(camera["video"]),
+            "--segmentation-json", str(segmentation),
+            "--start-frame", str(start),
+            "--mask-start-frame", str(mask_start),
+            "--frame-count", str(clip_length),
+            "--clip-count", str(clip_count),
+            "--clip-stride", str(clip_stride),
+            "--validation-fraction", str(parameters.get("validation_fraction", 0.1)),
+            "--test-fraction", str(parameters.get("test_fraction", 0.1)),
+        ]
     started = time.time()
     run_command(command, stage_root / "logs" / "coca_dataset.log")
     summary = checked_summary(summary_path, expected)
     checked_output_files(stage_root, summary)
     if int(summary.get("overlap_frame_count", 0)) < 1:
         raise RuntimeError("COCA dataset contains no synthetic occlusion frames")
-    if clip_count > 1 and summary.get("split_source_overlap") is not False:
-        raise RuntimeError("Formal multi-clip COCA dataset has overlapping source splits")
+    if source_manifest_value:
+        if summary.get("split_session_overlap") is not False:
+            raise RuntimeError("Formal COCA dataset leaks a source session across splits")
+        if summary.get("background_mode") != "source_session_sampled_masked_median":
+            raise RuntimeError("Formal COCA dataset did not use complete-source backgrounds")
+        backgrounds = summary.get("source_backgrounds")
+        if not isinstance(backgrounds, list) or not backgrounds:
+            raise RuntimeError("Formal COCA dataset did not retain source backgrounds")
+        if float(summary.get("visible_to_full_ratio_min", -1.0)) < minimum_visible_fraction:
+            raise RuntimeError("Formal COCA dataset violates minimum visible-mask fraction")
+        montage = stage_root / "coca_source_backgrounds.jpg"
+        if not montage.is_file() or cv2.imread(str(montage)) is None:
+            raise RuntimeError("Formal COCA source-background montage is missing or invalid")
+    elif clip_count > 1:
+        raise RuntimeError(
+            "A single continuous source video cannot be used as a formal multi-split COCA dataset"
+        )
     atomic_json(status_path, {"success": True, "started_at": started,
                               "finished_at": time.time(), "summary": str(summary_path)})
 
@@ -226,18 +287,45 @@ def run_vistr_train(config: PipelineConfig, device: str, resume: bool) -> None:
             return
     command = [
         sys.executable, str(ROOT / "scripts" / "train_vistr.py"),
-        "--dataset-root", str(config.output_dir / "training" / "coca_dataset"),
+        "--dataset-root", str(
+            parameters.get("dataset_root")
+            or config.output_dir / "training" / "coca_dataset"
+        ),
         "--output-dir", str(stage_root),
         "--device", device,
         "--epochs", str(parameters["epochs"]),
         "--batch-size", str(parameters["batch_size"]),
         "--workers", str(parameters["workers"]),
         "--random-seed", str(parameters.get("random_seed", 42)),
+        "--instances-per-frame", str(config.raw["dataset"]["animal_count"]),
     ]
-    if parameters.get("initial_checkpoint"):
+    # 显式透传两组学习率；省略字段时仍由发布版训练入口读取官方默认值。
+    if parameters.get("learning_rate") is not None:
+        command += ["--learning-rate", str(parameters["learning_rate"])]
+    if parameters.get("backbone_learning_rate") is not None:
+        command += [
+            "--backbone-learning-rate", str(parameters["backbone_learning_rate"])
+        ]
+    internal_resume = stage_root / "checkpoint.pth"
+    if resume and internal_resume.is_file():
+        command += ["--resume-checkpoint", str(internal_resume)]
+    elif parameters.get("initial_checkpoint"):
         command += ["--initial-checkpoint", str(parameters["initial_checkpoint"])]
-    else:
+    elif parameters.get("resume_checkpoint"):
         command += ["--resume-checkpoint", str(parameters["resume_checkpoint"])]
+    elif parameters.get("coco_pretrained_checkpoint"):
+        command += [
+            "--coco-pretrained-checkpoint",
+            str(parameters["coco_pretrained_checkpoint"]),
+            "--architecture-checkpoint",
+            str(parameters["architecture_checkpoint"]),
+        ]
+    else:
+        command += [
+            "--random-initialization",
+            "--architecture-checkpoint",
+            str(parameters["architecture_checkpoint"]),
+        ]
     if parameters.get("maximum_samples") is not None:
         command += ["--maximum-samples", str(parameters["maximum_samples"])]
     started = time.time()
@@ -260,6 +348,78 @@ def np_is_finite_number(value: Any) -> bool:
     return number == number and number not in (float("inf"), float("-inf"))
 
 
+def run_reid_dataset(config: PipelineConfig, resume: bool) -> None:
+    """按显式完整会话生成多视角身份裁剪，禁止帧级随机拆分造成泄漏。"""
+
+    parameters = config.raw["training"]["reid"]
+    sessions = parameters.get("sessions", [])
+    if not sessions:
+        raise ConfigurationError("reid_dataset stage requires training.reid.sessions")
+    stage_root = config.output_dir / "training" / "reid_dataset"
+    status_path = stage_root / "status.json"
+    summary_path = stage_root / "dataset_summary.json"
+    plan_path = stage_root / "dataset_plan.json"
+    plan = {
+        "schema_version": 1,
+        # 相机顺序直接决定多视角拼接布局，必须与正式推理配置完全一致。
+        "camera_order": [str(camera["name"]) for camera in config.cameras],
+        "animal_ids": [str(value) for value in config.raw["dataset"]["animal_ids"]],
+        "image_size": int(parameters.get("image_size", 224)),
+        "frame_stride": int(parameters.get("frame_stride", 1)),
+        "maximum_frames": parameters.get("maximum_frames"),
+        "sessions": sessions,
+    }
+    stage_root.mkdir(parents=True, exist_ok=True)
+    atomic_json(plan_path, plan)
+    # 即使已有成功状态也重新运行轻量完整性检查：已有裁剪会被逐张解码并计为
+    # resumed，不会重复写；输入内容变化和残留旧样本都会导致非零退出。
+    atomic_json(
+        status_path,
+        {
+            "success": False,
+            "resume_requested": resume,
+            "failure_note": "Stage is incomplete until the builder and validation finish",
+        },
+    )
+    command = [
+        sys.executable,
+        str(ROOT / "scripts" / "build_custom_reid_dataset.py"),
+        "--plan",
+        str(plan_path),
+        "--output-dir",
+        str(stage_root),
+    ]
+    started = time.time()
+    run_command(command, stage_root / "logs" / "reid_dataset.log")
+    summary = checked_summary(
+        summary_path,
+        {
+            "success": True,
+            "camera_count": len(config.cameras),
+            "animal_count": len(config.raw["dataset"]["animal_ids"]),
+            "class_names": [
+                str(value) for value in config.raw["dataset"]["animal_ids"]
+            ],
+            "session_count": len(sessions),
+        },
+    )
+    checked_output_files(stage_root, summary)
+    split_counts = summary.get("split_crop_counts", {})
+    if int(split_counts.get("train", 0)) < 1 or int(split_counts.get("val", 0)) < 1:
+        raise RuntimeError("ReID dataset did not produce non-empty train and val crops")
+    atomic_json(
+        status_path,
+        {
+            "success": True,
+            "started_at": started,
+            "finished_at": time.time(),
+            "summary": str(summary_path),
+            "crop_count": int(summary["crop_count"]),
+            "split_crop_counts": split_counts,
+        },
+    )
+
+
 def run_reid_manifest(config: PipelineConfig, resume: bool) -> None:
     """固定 ReID 训练/验证图片清单，并检查每个 split 覆盖全部身份。"""
     parameters = config.raw["training"]["reid"]
@@ -274,7 +434,14 @@ def run_reid_manifest(config: PipelineConfig, resume: bool) -> None:
             print("resume: validated ReID manifest")
             return
     command = [sys.executable, str(ROOT / "scripts" / "build_reid_manifest.py")]
-    for source in parameters["source_roots"]:
+    sources = [Path(value).resolve() for value in parameters.get("source_roots", [])]
+    if parameters.get("sessions"):
+        generated = (config.output_dir / "training" / "reid_dataset").resolve()
+        if generated not in sources:
+            sources.append(generated)
+    if not sources:
+        raise RuntimeError("ReID manifest has no generated or pre-cropped source roots")
+    for source in sources:
         command += ["--source-root", str(source)]
     command += ["--output", str(manifest_path)]
     started = time.time()
@@ -315,16 +482,42 @@ def run_reid_train(config: PipelineConfig, device: str, resume: bool) -> None:
         "--device", device, "--epochs", str(parameters["epochs"]),
         "--batch-size", str(parameters["batch_size"]),
         "--workers", str(parameters["workers"]),
+        "--prefetch-factor", str(parameters.get("prefetch_factor", 2)),
+        "--checkpoint-every", str(parameters.get("checkpoint_every", 1)),
         "--learning-rate", str(parameters.get("learning_rate", 1e-4)),
         "--weight-decay", str(parameters.get("weight_decay", 1e-5)),
+        "--label-smoothing", str(parameters.get("label_smoothing", 0.0)),
         "--random-seed", str(parameters.get("random_seed", 1234)),
     ]
-    if parameters.get("initial_checkpoint"):
+    if parameters.get("backbone_learning_rate") is not None:
+        command += [
+            "--backbone-learning-rate", str(parameters["backbone_learning_rate"])
+        ]
+    internal_resume = stage_root / "last_training_checkpoint.pt"
+    if resume and internal_resume.is_file():
+        command += ["--resume-checkpoint", str(internal_resume)]
+    elif parameters.get("initial_checkpoint"):
         command += ["--initial-checkpoint", str(parameters["initial_checkpoint"])]
-    else:
+    elif parameters.get("resume_checkpoint"):
         command += ["--resume-checkpoint", str(parameters["resume_checkpoint"])]
+    elif parameters.get("imagenet_checkpoint"):
+        command += ["--imagenet-checkpoint", str(parameters["imagenet_checkpoint"])]
+    else:
+        command.append("--random-initialization")
     if bool(parameters.get("freeze_backbone", False)):
         command.append("--freeze-backbone")
+    # 加速开关逐项显式透传并写入训练摘要，不能在代码内根据GPU型号静默改变数值模式。
+    for key, option in (
+        ("amp", "--amp"),
+        ("channels_last", "--channels-last"),
+        ("allow_tf32", "--allow-tf32"),
+        ("cudnn_benchmark", "--cudnn-benchmark"),
+    ):
+        if bool(parameters.get(key, False)):
+            command.append(option)
+    # 四相机拼接图的左右位置具有语义，默认保留旧行为；新配置显式false时关闭横翻。
+    if not bool(parameters.get("horizontal_flip", True)):
+        command.append("--no-horizontal-flip")
     started = time.time()
     run_command(command, stage_root / "logs" / "reid_train.log")
     summary = checked_summary(summary_path, {"success": True})
@@ -343,6 +536,47 @@ def run_dlc_dataset(config: PipelineConfig, resume: bool) -> None:
     parameters = config.raw["training"]["dlc"]
     stage_root = config.output_dir / "training" / "dlc_project"
     status_path = stage_root / "status.json"
+    external_config = parameters.get("project_config")
+    if external_config:
+        external_config = Path(external_config)
+        if not external_config.is_file():
+            raise RuntimeError(f"External DLC project config is missing: {external_config}")
+        pose_configs = list(
+            external_config.parent.glob("dlc-models/iteration-*/**/train/pose_cfg.yaml")
+        )
+        if len(pose_configs) != 1:
+            raise RuntimeError(
+                f"External DLC project needs one train pose_cfg.yaml: {pose_configs}"
+            )
+        summaries = list(external_config.parent.glob("*pose_project_summary.json"))
+        if len(summaries) != 1:
+            raise RuntimeError(
+                f"External DLC project needs one published pose summary: {summaries}"
+            )
+        summary = json.loads(summaries[0].read_text(encoding="utf-8"))
+        if not summary.get("success") or int(summary.get("training_image_count", 0)) < 1:
+            raise RuntimeError("External DLC project summary is unsuccessful or empty")
+        stage_root.mkdir(parents=True, exist_ok=True)
+        montage = Path(summary["visualization"])
+        if not montage.is_file():
+            raise RuntimeError(f"External DLC montage is missing: {montage}")
+        sample_root = stage_root / "external_samples"
+        sample_root.mkdir(parents=True, exist_ok=True)
+        copied_montage = sample_root / montage.name
+        if not copied_montage.exists():
+            shutil.copy2(montage, copied_montage)
+        atomic_json(
+            status_path,
+            {
+                "success": True,
+                "external_project": True,
+                "summary": str(summaries[0]),
+                "dlc_config": str(external_config),
+                "pose_config": str(pose_configs[0]),
+                "training_image_count": int(summary["training_image_count"]),
+            },
+        )
+        return
     if resume and status_path.is_file():
         status = json.loads(status_path.read_text(encoding="utf-8"))
         summary_path = Path(status.get("summary", ""))
@@ -409,10 +643,21 @@ def run_dlc_train(config: PipelineConfig, device: str, resume: bool) -> None:
         "--save-iterations", str(parameters["save_iterations"]),
         "--gpu", device.split(":", 1)[1],
     ]
-    if parameters.get("initial_checkpoint_prefix"):
+    internal_snapshots = sorted(
+        dlc_config.parent.glob("dlc-models/iteration-*/**/train/snapshot-*.index"),
+        key=lambda path: int(path.stem.rsplit("-", 1)[1]),
+    )
+    if resume and internal_snapshots:
+        command += [
+            "--resume-checkpoint-prefix",
+            str(internal_snapshots[-1])[: -len(".index")],
+        ]
+    elif parameters.get("initial_checkpoint_prefix"):
         command += ["--initial-checkpoint-prefix", str(parameters["initial_checkpoint_prefix"])]
-    else:
+    elif parameters.get("resume_checkpoint_prefix"):
         command += ["--resume-checkpoint-prefix", str(parameters["resume_checkpoint_prefix"])]
+    else:
+        command.append("--default-backbone-initialization")
     environment = os.environ.copy()
     library_dirs = [Path(sys.prefix) / "lib", Path(sys.prefix) / "lib" /
                     f"python{sys.version_info.major}.{sys.version_info.minor}" /
@@ -433,6 +678,22 @@ def run_dlc_train(config: PipelineConfig, device: str, resume: bool) -> None:
     for prefix in summary["snapshots"]:
         if not Path(prefix + ".index").is_file():
             raise RuntimeError(f"Missing DLC snapshot index: {prefix}.index")
+    # 把外部 DLC 工程中的学习曲线汇总回统一 stage，供可视化和验收工具读取。
+    learning_files = sorted(dlc_config.parent.rglob("learning_stats.csv"))
+    history = []
+    if learning_files:
+        with learning_files[-1].open(newline="", encoding="utf-8") as handle:
+            for row in csv.reader(handle):
+                if len(row) >= 3:
+                    history.append(
+                        {
+                            "iteration": float(row[0]),
+                            "loss": float(row[1]),
+                            "learning_rate": float(row[2]),
+                        }
+                    )
+    summary["history"] = history
+    atomic_json(stage_root / "training_summary.json", summary)
     atomic_json(status_path, {"success": True, "started_at": started,
                               "finished_at": time.time(), "summary": str(summary_path),
                               "latest_snapshot": summary["latest_snapshot"]})

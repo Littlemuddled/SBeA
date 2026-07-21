@@ -135,8 +135,11 @@ def main() -> int:
             raise AssertionError(f"Stage did not succeed: {stage}")
 
     inputs = raw_config["inputs"]
-    segmentation_root = Path(inputs["segmentation_root"])
-    pose_root = Path(inputs["pose_root"])
+    # 外部输入模式读取配置根目录；内部模型模式由pipeline把结果写到自己的stage目录。
+    segmentation_root = Path(
+        inputs.get("segmentation_root") or output / "stages" / "segmentation"
+    )
+    pose_root = Path(inputs.get("pose_root") or output / "stages" / "pose2d")
     validate_segmentation(segmentation_root, cameras, frames, animals)
     validate_pose(pose_root, cameras, (frames, animals, keypoints, 3))
 
@@ -208,6 +211,12 @@ def main() -> int:
     identity_mat = identity_root / f"{stem}-model-id3d.mat"
     mat_errors["model_id3d"] = compare_mat(
         "model id3d", identity_mat, identity_coordinates, args.maximum_mat_npz_error
+    )
+    mat_errors["standard_identity_id3d"] = compare_mat(
+        "standard identity id3d",
+        identity_root / f"{stem}-id3d.mat",
+        identity_coordinates,
+        args.maximum_mat_npz_error,
     )
     for csv_name in ("predid.csv", "corrpredid.csv", "allclass-predid.csv"):
         path = identity_root / csv_name

@@ -14,7 +14,7 @@ inputs:
 
 pipeline:
   # 正式推理的完整链路；初次接入请用 --stages 分段执行，不要删除这里的最终目标。
-  stages: [preflight, sync_check, segmentation, pose2d, reconstruction, identity, quality_report, social_features, behavior_l1, behavior_l2_init, behavior_l2_aca, behavior_map]
+  stages: [preflight, sync_check, segmentation, pose2d, reconstruction, identity, quality_report, social_features, behavior_l1, behavior_l2_init, behavior_l2_aca, behavior_map, behavior_consensus]
 
 # 每个成功阶段都必须至少产生一张可直接查看的图片或一个视频。
 visualization:
@@ -207,35 +207,99 @@ training:
     random_seed: 42
   coca:
     category_name: mouse
-    # Null consumes yolact_pseudo/all_self_mask.json; reviewed masks may be supplied instead.
+    # 正式训练必须由不同完整录像会话定义train/valid/test；文件格式见接入教程。
+    source_manifest: /mnt/nas/rat_analyze/SBeA/configs/my_project.coca_sources.json
+    # 每个完整来源会话均匀采样背景帧，避免短clip背景残留原始动物。
+    background_sample_count: 120
+    # 拒绝几乎完全遮挡的形式非空标签；公开train-only面积分布选择使用10%。
+    minimum_visible_mask_fraction: 0.10
+    maximum_trajectory_attempts: 16
+    # 以下单视频字段只用于clip_count=1工程烟测；配置了source_manifest时不会使用。
     segmentation_json: null
     mask_start_frame: 0
     clip_length: 9
-    clip_count: 100
+    clip_count: 1
     clip_stride: 9
     validation_fraction: 0.1
     test_fraction: 0.1
     random_seed: 42
   vistr:
+    # 统一训练入口会用dataset.animal_count设置每帧query和matcher数量；若不是2，
+    # 从作者任务权重迁移时只重置query embedding，必须训练新checkpoint后才能推理。
     initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig2/vistr/checkpoint0014.pth
     resume_checkpoint: null
-    epochs: 20
+    # 发布训练预算为30轮；所有epoch断点只在valid选模，test最后只评价一次。
+    epochs: 30
     batch_size: 1
-    workers: 2
+    workers: 8
+    learning_rate: 0.0001
+    backbone_learning_rate: 0.00001
     maximum_samples: null
     random_seed: 42
   reid:
-    # Each root must contain train/<animal_id> and val/<animal_id> images.
-    source_roots:
-      - /mnt/nas/rat_analyze/SBeA/data/reid/my_mice_crops
-    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/official/fig3/id_50cm/reidmodel-body-test20220803-multi-True-effnet.pt
+    # 推荐直接配置完整单鼠会话。每个来源会话只能属于一个split，流水线按内容SHA-256
+    # 拒绝同一视频或mask被复制/改名后混入train和val。相机名必须与dataset.cameras一致。
+    source_roots: []  # 已有train/<ID>、val/<ID>预裁剪数据时可在这里追加绝对目录。
+    image_size: 224
+    frame_stride: 1
+    maximum_frames: null
+    sessions:
+      - name: mouse01_day01_train
+        animal_id: mouse_01
+        split: train
+        cameras:
+          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+      - name: mouse02_day01_train
+        animal_id: mouse_02
+        split: train
+        cameras:
+          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+      - name: mouse01_day02_val
+        animal_id: mouse_01
+        split: val
+        cameras:
+          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+      - name: mouse02_day02_val
+        animal_id: mouse_02
+        split: val
+        cameras:
+          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+    # 作者未公开完整身份训练视频；用户自己的动物必须重新采集，不能复用作者分类头。
+    initial_checkpoint: null
     resume_checkpoint: null
-    epochs: 20
-    batch_size: 16
-    workers: 4
+    imagenet_checkpoint: /mnt/nas/rat_analyze/SBeA/models/backbones/efficientnet-b4-6ed6700e.pth
+    random_model_initialization: false
+    # 作者训练CSV有60轮直接证据。候选超参数必须只用独立valid选择，test不得参与调参。
+    epochs: 60
+    batch_size: 64
+    workers: 8
+    # RTX 30/40系列推荐开启；有效batch仍为64，不改变样本数量。
+    amp: true
+    channels_last: true
+    allow_tf32: true
+    cudnn_benchmark: true
+    prefetch_factor: 4
+    # 每轮仍记录指标，含优化器的last断点每5轮写盘，最终轮强制保存。
+    checkpoint_every: 5
     learning_rate: 0.0001
-    weight_decay: 0.00001
-    random_seed: 1234
+    backbone_learning_rate: 0.00001
+    weight_decay: 0.0001
+    label_smoothing: 0.1
+    # 四视角按固定顺序拼接，水平翻转会交换相机布局，因此忠实修复基线必须关闭。
+    horizontal_flip: false
+    random_seed: 20260719
     freeze_backbone: false
   dlc:
     # Point this at reviewed pose2d output; generated labels require manual correction.
@@ -244,11 +308,16 @@ training:
     scorer: annotator
     crop_size: 320
     training_fraction: 0.8
-    initial_checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/official/fig2/dlc/snapshot-1030000
+    # 自有标注从DLC标准ImageNet ResNet-50骨干开始；若要迁移作者16点模型，应单独建立
+    # 实验配置并改用initial_checkpoint_prefix，不能同时开启两个初始化来源。
+    initial_checkpoint_prefix: null
     resume_checkpoint_prefix: null
-    max_iterations: 50000
-    display_iterations: 100
-    save_iterations: 5000
+    default_backbone_initialization: true
+    # max_iterations是绝对目标步数；从snapshot-N恢复时必须写大于N的目标，
+    # 不能写“本次新增步数”。train_dlc.py会按DLC 2.2语义平移multi_step并恢复原pose_cfg。
+    max_iterations: 1030000
+    display_iterations: 1000
+    save_iterations: 50000
 
 behavior:
   enabled: true
@@ -301,3 +370,15 @@ behavior:
     density_precision: 0.01
     density_sigma: 24.0
     parameter_scope: custom long-record k=20 configuration
+  consensus:
+    # 必须为奇数个互异seed，并包含上面map.random_seed；正式长记录默认15成员。
+    # 公开27,000帧实测5/9成员均未过0.9，15成员最差留一ARI=0.958135。
+    seeds: [42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56]
+    # null表示取各单seed簇数的中位数；人工指定时必须记录依据，不能看test后调簇数。
+    cluster_count: null
+    embedding_seed: 0
+    embedding_neighbors: 199
+    embedding_min_dist: 0.051
+    maximum_modules: 5000
+    minimum_mean_member_ari: 0.5
+    minimum_leave_one_out_ari: 0.9

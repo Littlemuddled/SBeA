@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -19,6 +20,59 @@ from sbea_linux.pipeline.runtime import (
     requested_frame_count,
     run_command,
 )
+
+
+def _same_file_content(left: Path, right: Path) -> bool:
+    """逐块比较文件，避免filecmp缓存漏掉同尺寸、同mtime的原地改写。"""
+
+    if left.stat().st_size != right.stat().st_size:
+        return False
+    with left.open("rb") as left_handle, right.open("rb") as right_handle:
+        while True:
+            left_block = left_handle.read(4 * 1024 * 1024)
+            right_block = right_handle.read(4 * 1024 * 1024)
+            if left_block != right_block:
+                return False
+            if not left_block:
+                return True
+
+
+def _ensure_identity_artifact_alias(source: Path, alias: Path, description: str) -> None:
+    """原子物化身份产物别名；已存在时只接受逐字节相同的文件。"""
+
+    if not source.is_file() or source.stat().st_size == 0:
+        raise RuntimeError(f"Missing identity {description} source: {source}")
+    if alias.is_file():
+        if alias.stat().st_size == 0 or not _same_file_content(source, alias):
+            raise RuntimeError(
+                f"Standard and compatibility identity {description} files differ: "
+                f"{alias} != {source}"
+            )
+        return
+    temporary = alias.with_suffix(alias.suffix + ".tmp")
+    shutil.copy2(source, temporary)
+    os.replace(temporary, alias)
+    if not _same_file_content(source, alias):
+        raise RuntimeError(f"Identity {description} atomic copy verification failed: {alias}")
+
+
+def _ensure_standard_identity_mat(model_id3d: Path, standard_id3d: Path) -> None:
+    """原子生成最终带身份3D标准名，并拒绝同名文件指向不同数值产物。"""
+
+    _ensure_identity_artifact_alias(model_id3d, standard_id3d, "MAT")
+
+
+def _ensure_identity_csv_aliases(stage_root: Path, output_stem: str) -> list[str]:
+    """补齐带实验前缀的身份CSV，同时保留旧版通用文件名。"""
+
+    aliases = []
+    for compatibility_name in ("predid.csv", "corrpredid.csv"):
+        alias = stage_root / f"{output_stem}-{compatibility_name}"
+        _ensure_identity_artifact_alias(
+            stage_root / compatibility_name, alias, "CSV"
+        )
+        aliases.append(alias.name)
+    return aliases
 
 def run_preflight(config: PipelineConfig, resume: bool) -> None:
     """解码各路视频并验证帧范围、分辨率、FPS和标定几何。"""
@@ -115,6 +169,7 @@ def run_segmentation(config: PipelineConfig, device: str, resume: bool) -> None:
             "--video", str(camera["video"]),
             "--output-dir", str(output),
             "--device", device,
+            "--expected-instance-count", str(config.raw["dataset"]["animal_count"]),
         ]
         if maximum is not None:
             command += ["--max-frames", str(maximum)]
@@ -330,13 +385,29 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
         "camera_count": len(config.cameras),
         "track_count": config.raw["dataset"]["animal_count"],
     }
+    stem = str(config.raw["dataset"].get("output_stem", config.raw["project"]["name"]))
+    model_output_stem = f"{stem}-model"
+    model_id3d = stage_root / f"{model_output_stem}-id3d.mat"
+    standard_id3d = stage_root / f"{stem}-id3d.mat"
     if resume and status_path.is_file():
         status = json.loads(status_path.read_text(encoding="utf-8"))
         if status.get("success") is True:
-            checked_summary(summary_path, expected)
+            summary = checked_summary(summary_path, expected)
+            checked_output_files(stage_root, summary)
+            _ensure_standard_identity_mat(model_id3d, standard_id3d)
+            csv_aliases = _ensure_identity_csv_aliases(stage_root, model_output_stem)
+            outputs = list(summary.get("output_files", []))
+            missing_aliases = [
+                name for name in [standard_id3d.name, *csv_aliases] if name not in outputs
+            ]
+            if missing_aliases:
+                outputs.extend(missing_aliases)
+                summary["output_files"] = outputs
+                summary["standard_identity_mat"] = standard_id3d.name
+                summary["prefixed_identity_csvs"] = csv_aliases
+                atomic_json(summary_path, summary)
             print("resume: validated identity outputs")
             return
-    stem = str(config.raw["dataset"].get("output_stem", config.raw["project"]["name"]))
     segmentation_root = configured_input_path(
         config, "segmentation_root", config.output_dir / "stages" / "segmentation"
     )
@@ -386,7 +457,7 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
             )
         ),
         "--output-dir", str(stage_root),
-        "--output-stem", f"{stem}-model",
+        "--output-stem", model_output_stem,
         "--device", device,
         "--batch-size", str(config.raw.get("inference", {}).get("identity_batch_size", 32)),
         "--start-frames", ",".join(
@@ -402,13 +473,22 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
         raise RuntimeError(
             f"Identity frame_count={summary.get('frame_count')} expected={maximum}"
         )
-    model_id3d = stage_root / f"{stem}-model-id3d.mat"
-    if not model_id3d.is_file() or model_id3d.stat().st_size == 0:
-        raise RuntimeError(f"Missing model identity 3D output: {model_id3d}")
+    _ensure_standard_identity_mat(model_id3d, standard_id3d)
+    csv_aliases = _ensure_identity_csv_aliases(stage_root, model_output_stem)
+    outputs = list(summary.get("output_files", []))
+    for name in [standard_id3d.name, *csv_aliases]:
+        if name not in outputs:
+            outputs.append(name)
+    summary["output_files"] = outputs
+    summary["standard_identity_mat"] = standard_id3d.name
+    summary["prefixed_identity_csvs"] = csv_aliases
+    atomic_json(summary_path, summary)
+    checked_output_files(stage_root, summary)
     atomic_json(
         status_path,
         {"success": True, "started_at": started, "finished_at": time.time(),
          "summary": str(summary_path), "model_id3d": str(model_id3d),
+         "standard_id3d": str(standard_id3d),
          "segmentation_root": str(segmentation_root),
          "reconstruction_npz": str(reconstruction_npz)},
     )

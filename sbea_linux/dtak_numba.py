@@ -1,4 +1,8 @@
-"""Numba acceleration for the already validated official DTAK recurrence."""
+"""官方 DTAK 递推的 Numba 加速实现。
+
+本模块只把已经用MATLAB结果验证的无局部约束递推编译并行化，不改变相似度定义、
+转移方向或归一化公式。公开函数仍接收``特征×帧``模块，并固定使用官方前两维特征。
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ from numba.typed import List
 
 @njit(cache=True)
 def dtak_similarity_numba(first: np.ndarray, second: np.ndarray, sigma: float = 1.0) -> float:
+    """以float64执行单对模块的官方DTAK；该函数可被其他Numba核内联调用。"""
     n_first = first.shape[1]
     n_second = second.shape[1]
     cumulative = np.empty((n_first, n_second), dtype=np.float64)
@@ -36,6 +41,7 @@ def dtak_similarity_numba(first: np.ndarray, second: np.ndarray, sigma: float = 
 
 @njit(cache=True, parallel=True)
 def _pairwise(modules: List, sigma: float) -> np.ndarray:
+    """只计算上三角后镜像，避免对称模块对重复执行动态规划。"""
     count = len(modules)
     result = np.empty((count, count), dtype=np.float64)
     for first in prange(count):
@@ -109,6 +115,7 @@ def _cross_padded(
 
 
 def _as_typed_modules(modules: list[np.ndarray]) -> List:
+    """把变长模块转成Numba typed-list，并严格保留前两维和真实帧长。"""
     typed_modules = List()
     for module in modules:
         value = np.ascontiguousarray(np.asarray(module, dtype=np.float64)[:2])
@@ -119,6 +126,7 @@ def _as_typed_modules(modules: list[np.ndarray]) -> List:
 
 
 def _as_padded_modules(modules: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """将变长模块补零成批张量；真实长度单独返回，补零绝不进入递推。"""
     if not modules:
         raise ValueError("DTAK module collection must be non-empty")
     values = []
@@ -136,13 +144,14 @@ def _as_padded_modules(modules: list[np.ndarray]) -> tuple[np.ndarray, np.ndarra
 
 
 def pairwise_dtak_similarity(modules: list[np.ndarray], sigma: float = 1.0) -> np.ndarray:
+    """计算同一模块集合的全对称官方DTAK相似度矩阵。"""
     return _pairwise(_as_typed_modules(modules), sigma)
 
 
 def cross_dtak_similarity(
     modules: list[np.ndarray], references: list[np.ndarray], sigma: float = 1.0
 ) -> np.ndarray:
-    """Compute the official DTAK similarity from every module to each reference."""
+    """计算每个行为模块到每个参考模块的官方DTAK交叉相似度。"""
     if not modules or not references:
         raise ValueError("DTAK module and reference collections must be non-empty")
     module_data, module_lengths = _as_padded_modules(modules)

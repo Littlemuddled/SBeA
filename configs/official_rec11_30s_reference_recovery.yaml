@@ -1,0 +1,97 @@
+schema_version: 1
+project:
+  name: official_rec11_30s_reference_recovery_20260720
+  output_dir: /mnt/nas/rat_analyze/SBeA/outputs/recovery/rec11_reference_20260720
+  cache_dir: /mnt/nas/rat_analyze/SBeA/cache/recovery/rec11_reference_20260720
+  resume: true
+pipeline:
+  stages: [pose2d, reconstruction]
+visualization:
+  enabled: true
+  required: true
+  max_video_frames: 300
+  video_fps: 30.0
+  sample_count: 12
+  draw_low_confidence: false
+inputs:
+  # 等待脚本在该目录建立指向官方可读correctedresult.json的分相机符号链接。
+  segmentation_root: /mnt/nas/rat_analyze/SBeA/outputs/recovery/rec11_reference_20260720/inputs/segmentation
+  pose_root: null
+  reconstruction_npz: null
+dataset:
+  fps: 30.0
+  fps_tolerance: 0.05
+  frame_start: 0
+  frame_stop: 900
+  animal_count: 2
+  animal_ids: [A1, A2]
+  output_stem: rec11-A1A2-20220803-full-python-visual-v1-30s
+  require_equal_resolution: true
+  cameras:
+    - {name: camera-0, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-0.avi, calibration_index: 3, sync_offset_frames: 0}
+    - {name: camera-1, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-1.avi, calibration_index: 0, sync_offset_frames: 0}
+    - {name: camera-2, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-2.avi, calibration_index: 1, sync_offset_frames: 0}
+    - {name: camera-3, video: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-camera-3.avi, calibration_index: 2, sync_offset_frames: 0}
+calibration:
+  format: matlab_sbea
+  path: /mnt/nas/rat_analyze/SBeA/data/official_minimal/fig2_pose_tracking_rec11/rec11-A1A2-20220803-caliParas.mat
+  length_unit: mm
+  use_distortion: false
+  reprojection_warning_px: 20.0
+pose:
+  keypoints: [nose, left_ear, right_ear, neck, left_front_limb, right_front_limb, left_hind_limb, right_hind_limb, left_front_claw, right_front_claw, left_hind_claw, right_hind_claw, back, root_tail, mid_tail, tip_tail]
+  skeleton: [[nose, left_ear], [nose, right_ear], [left_ear, neck], [right_ear, neck], [neck, back], [back, root_tail], [root_tail, mid_tail], [mid_tail, tip_tail], [neck, left_front_limb], [neck, right_front_limb], [left_front_limb, left_front_claw], [right_front_limb, right_front_claw], [back, left_hind_limb], [back, right_hind_limb], [left_hind_limb, left_hind_claw], [right_hind_limb, right_hind_claw]]
+  score_threshold: 0.5
+arena:
+  size_mm: [500.0, 500.0, 500.0]
+  ground_axis: z
+  ground_keypoints: [left_front_claw, right_front_claw, left_hind_claw, right_hind_claw]
+  rois: []
+identity:
+  source: model
+  class_names: [A1, A10, A2, A3, A4, A5, A6, A7, A8, A9]
+  correction: temporal_viterbi
+  temporal_state_mode: auto
+  temporal_motion_scale: 5.0
+  temporal_motion_weight: 8.0
+  temporal_switch_penalty: 0.0
+  temporal_max_states: 120
+  temporal_beam_width: 32
+  temporal_candidate_states: 256
+  coordinate_track_order: [1, 0]
+models:
+  segmentation:
+    backend: vistr
+    checkpoint: /mnt/nas/rat_analyze/SBeA/data/official_full/extracted/fig2_data/well-trained models/vistr/checkpoint0014.pth
+  pose:
+    backend: deeplabcut_tensorflow
+    checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/backbones/recovered_20260720/dlc_author_snapshot_1030000.recovered-20260720
+  identity:
+    backend: efficientnet_b4
+    checkpoint: /mnt/nas/rat_analyze/SBeA/models/backbones/recovered_20260720/reid_author_50cm_teacher.recovered-20260720.pt
+inference:
+  device: cuda:0
+  segmentation_clip_length: 9
+  batch_size: 1
+  identity_batch_size: 32
+  triangulation_mode: robust_subset
+  triangulation_min_views: 2
+  robust_reprojection_threshold_px: 45.0
+  cross_view_matching_mode: auto
+  cross_view_matching_beam_width: 64
+  cross_view_matching_min_cameras_before_prune: 3
+  cross_view_matching_max_exhaustive_candidates: 4096
+  max_mean_reprojection_px: 100.0
+quality:
+  fail_on_threshold: true
+  max_nan_fraction: 0.0
+  max_mean_reprojection_px: 50.0
+  max_p95_reprojection_px: 100.0
+  max_frame_mean_reprojection_px: 100.0
+  max_camera_p95_reprojection_px: 300.0
+  maximum_identity_switch_frames: null
+  maximum_point_jump: 300.0
+  maximum_bone_length: 300.0
+  top_k_reprojection_frames: 4
+behavior:
+  enabled: false

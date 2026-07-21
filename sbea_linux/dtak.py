@@ -1,7 +1,8 @@
-"""Faithful NumPy port of SBeA's ACA DTAK forward dynamic program.
+"""SBeA ACA-DTAK 前向动态规划的等价 NumPy 实现。
 
-The recurrence follows ``dtakFordSlow.m``/``dtakFord.cpp`` from the release.
-It maximizes an accumulated frame-similarity kernel and is not ordinary DTW.
+递推逐项对应发布包的 ``dtakFordSlow.m``/``dtakFord.cpp``。输入先从
+``特征×帧``序列构造高斯相似度核，再最大化累计相似度并按两条序列的总帧权重
+归一化；它不是最小化距离的普通 DTW。该实现是所有 Numba/CUDA 加速版本的数值参考。
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import numpy as np
 
 
 def euclidean_frame_distance(first: np.ndarray, second: np.ndarray) -> np.ndarray:
-    """Port ``conDist.m`` for feature-by-frame matrices."""
+    """复现 ``conDist.m``，返回两组``特征×帧``矩阵的逐帧欧氏距离。"""
     first = np.asarray(first, dtype=np.float64)
     second = np.asarray(second, dtype=np.float64)
     if first.ndim != 2 or second.ndim != 2 or first.shape[0] != second.shape[0]:
@@ -18,12 +19,12 @@ def euclidean_frame_distance(first: np.ndarray, second: np.ndarray) -> np.ndarra
     first_sq = np.sum(first * first, axis=0)
     second_sq = np.sum(second * second, axis=0)
     squared = first_sq[:, None] + second_sq[None, :] - 2.0 * first.T @ second
-    # MATLAB's real(sqrt(DSq)) hides tiny negative round-off as zero in this use.
+    # 矩阵乘法会产生极小负舍入误差；MATLAB原式real(sqrt(DSq))在这里等价于截到0。
     return np.sqrt(np.maximum(squared, 0.0))
 
 
 def gaussian_kernel(distance: np.ndarray, sigma: float) -> np.ndarray:
-    """Port the Gaussian branch of ``conKnl.m`` used by SBeA DTAK."""
+    """复现 ``conKnl.m`` 中SBeA DTAK实际使用的高斯核分支。"""
     if sigma <= 0:
         raise ValueError("sigma must be positive")
     distance = np.asarray(distance, dtype=np.float64)
@@ -36,7 +37,11 @@ def dtak_forward(
     first_weights: np.ndarray | None = None,
     second_weights: np.ndarray | None = None,
 ) -> tuple[float, np.ndarray, np.ndarray]:
-    """Port ``dtakFord`` and return normalized similarity, path, cumulative kernel."""
+    """复现 ``dtakFord``，返回归一化相似度、转移方向和累计核矩阵。
+
+    ``path``在无局部约束时用1/2/3表示左、上、对角转移；横纵转移只增加新进入
+    序列一侧的帧权重，对角转移同时增加两侧权重。这一权重规则必须与MATLAB保持一致。
+    """
     kernel = np.asarray(kernel, dtype=np.float64)
     if kernel.ndim != 2 or not kernel.size:
         raise ValueError(f"kernel must be a non-empty matrix, got {kernel.shape}")
@@ -82,6 +87,7 @@ def dtak_forward(
                 )
                 path[first_index, 0] = 2
             elif not local_constraint:
+                # 官方目标是取累计相似度最大值，不是普通DTW的最小累计距离。
                 candidates = np.asarray(
                     [
                         cumulative[first_index, second_index - 1] + weight_second * similarity,
@@ -103,6 +109,7 @@ def dtak_forward(
                     )
                     path[first_index, second_index] = 3
             else:
+                # 局部约束分支允许1:1、1:2和2:1三种步长，对应方向3/4/5。
                 previous_first_weight = first_weights[first_index - 1]
                 previous_second_weight = second_weights[second_index - 1]
                 candidates: list[tuple[float, int]] = []
@@ -152,7 +159,7 @@ def dtak_similarity(
     sigma: float = 1.0,
     feature_rows: int = 2,
 ) -> float:
-    """Run the exact SBeA sequence: first feature rows -> conDist -> Gaussian -> DTAK."""
+    """执行官方完整链：取前两维特征、欧氏距离、高斯核、DTAK最大相似度递推。"""
     first = np.asarray(first, dtype=np.float64)
     second = np.asarray(second, dtype=np.float64)
     if first.shape[0] < feature_rows or second.shape[0] < feature_rows:
