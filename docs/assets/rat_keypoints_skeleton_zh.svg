@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1200" viewBox="0 0 1800 1200">
+<rect width="1800" height="1200" fill="#F7F8FA"/>
+<style>text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif}.title{font-size:46px;font-weight:700;fill:#111827}.sub{font-size:25px;fill:#4B5563}.label{font-size:24px;font-weight:700;fill:#111827}.row{font-size:19px;fill:#475569}.rowzh{font-size:20px;font-weight:700;fill:#111827}.num{font-size:19px;font-weight:700;fill:white;text-anchor:middle;dominant-baseline:middle}.panel{fill:white;stroke:#D1D5DB;stroke-width:3}</style>
+<text x="70" y="80" class="title">小鼠16关键点与骨架标注参考</text>
+<text x="72" y="128" class="sub">背视图 · 头朝上 · 左右均以小鼠自身解剖方向为准</text>
+<rect x="55" y="155" width="1070" height="980" rx="28" class="panel"/>
+<rect x="1150" y="155" width="595" height="980" rx="28" class="panel"/>
+<ellipse cx="560" cy="530" rx="150" ry="295" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="4"/>
+<ellipse cx="560" cy="280" rx="115" ry="110" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="4"/>
+<circle cx="472" cy="252" r="43" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="4"/>
+<circle cx="648" cy="252" r="43" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="4"/>
+<path d="M560 805 C552 880 562 970 560 1055" fill="none" stroke="#9CA3AF" stroke-width="22" stroke-linecap="round"/>
+<line x1="560" y1="205" x2="485" y2="275" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="205" x2="635" y2="275" stroke="#334155" stroke-width="9"/>
+<line x1="485" y1="275" x2="560" y2="350" stroke="#334155" stroke-width="9"/>
+<line x1="635" y1="275" x2="560" y2="350" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="350" x2="560" y2="600" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="600" x2="560" y2="810" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="810" x2="560" y2="930" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="930" x2="560" y2="1050" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="350" x2="430" y2="455" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="350" x2="690" y2="455" stroke="#334155" stroke-width="9"/>
+<line x1="430" y1="455" x2="335" y2="520" stroke="#334155" stroke-width="9"/>
+<line x1="690" y1="455" x2="785" y2="520" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="600" x2="435" y2="705" stroke="#334155" stroke-width="9"/>
+<line x1="560" y1="600" x2="685" y2="705" stroke="#334155" stroke-width="9"/>
+<line x1="435" y1="705" x2="350" y2="780" stroke="#334155" stroke-width="9"/>
+<line x1="685" y1="705" x2="770" y2="780" stroke="#334155" stroke-width="9"/>
+<polyline points="560,205 720,205 720,190" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="205" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="206" class="num">1</text>
+<text x="740" y="213" class="label">01  鼻尖</text>
+<polyline points="485,275 205,275 205,245" fill="none" stroke="#16A34A" stroke-width="3"/>
+<circle cx="485" cy="275" r="19" fill="#16A34A" stroke="white" stroke-width="4"/>
+<text x="485" y="276" class="num">2</text>
+<text x="185" y="268" class="label">02  左耳</text>
+<polyline points="635,275 765,275 765,245" fill="none" stroke="#DC2626" stroke-width="3"/>
+<circle cx="635" cy="275" r="19" fill="#DC2626" stroke="white" stroke-width="4"/>
+<text x="635" y="276" class="num">3</text>
+<text x="785" y="268" class="label">03  右耳</text>
+<polyline points="560,350 765,350 765,350" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="350" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="351" class="num">4</text>
+<text x="785" y="373" class="label">04  颈部</text>
+<polyline points="430,455 140,455 140,430" fill="none" stroke="#16A34A" stroke-width="3"/>
+<circle cx="430" cy="455" r="19" fill="#16A34A" stroke="white" stroke-width="4"/>
+<text x="430" y="456" class="num">5</text>
+<text x="120" y="453" class="label">05  左前肢</text>
+<polyline points="690,455 800,455 800,430" fill="none" stroke="#DC2626" stroke-width="3"/>
+<circle cx="690" cy="455" r="19" fill="#DC2626" stroke="white" stroke-width="4"/>
+<text x="690" y="456" class="num">6</text>
+<text x="820" y="453" class="label">06  右前肢</text>
+<polyline points="435,705 145,705 145,690" fill="none" stroke="#16A34A" stroke-width="3"/>
+<circle cx="435" cy="705" r="19" fill="#16A34A" stroke="white" stroke-width="4"/>
+<text x="435" y="706" class="num">7</text>
+<text x="125" y="713" class="label">07  左后肢</text>
+<polyline points="685,705 800,705 800,690" fill="none" stroke="#DC2626" stroke-width="3"/>
+<circle cx="685" cy="705" r="19" fill="#DC2626" stroke="white" stroke-width="4"/>
+<text x="685" y="706" class="num">8</text>
+<text x="820" y="713" class="label">08  右后肢</text>
+<polyline points="335,520 95,520 95,520" fill="none" stroke="#16A34A" stroke-width="3"/>
+<circle cx="335" cy="520" r="19" fill="#16A34A" stroke="white" stroke-width="4"/>
+<text x="335" y="521" class="num">9</text>
+<text x="75" y="543" class="label">09  左前爪</text>
+<polyline points="785,520 845,520 845,520" fill="none" stroke="#DC2626" stroke-width="3"/>
+<circle cx="785" cy="520" r="19" fill="#DC2626" stroke="white" stroke-width="4"/>
+<text x="785" y="521" class="num">10</text>
+<text x="865" y="543" class="label">10  右前爪</text>
+<polyline points="350,780 95,780 95,790" fill="none" stroke="#16A34A" stroke-width="3"/>
+<circle cx="350" cy="780" r="19" fill="#16A34A" stroke="white" stroke-width="4"/>
+<text x="350" y="781" class="num">11</text>
+<text x="75" y="813" class="label">11  左后爪</text>
+<polyline points="770,780 845,780 845,790" fill="none" stroke="#DC2626" stroke-width="3"/>
+<circle cx="770" cy="780" r="19" fill="#DC2626" stroke="white" stroke-width="4"/>
+<text x="770" y="781" class="num">12</text>
+<text x="865" y="813" class="label">12  右后爪</text>
+<polyline points="560,600 765,600 765,600" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="600" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="601" class="num">13</text>
+<text x="785" y="623" class="label">13  背部</text>
+<polyline points="560,810 270,810 270,835" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="810" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="811" class="num">14</text>
+<text x="250" y="858" class="label">14  尾根</text>
+<polyline points="560,930 765,930 765,930" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="930" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="931" class="num">15</text>
+<text x="785" y="953" class="label">15  尾中</text>
+<polyline points="560,1050 270,1050 270,1050" fill="none" stroke="#2563EB" stroke-width="3"/>
+<circle cx="560" cy="1050" r="19" fill="#2563EB" stroke="white" stroke-width="4"/>
+<text x="560" y="1051" class="num">16</text>
+<text x="250" y="1073" class="label">16  尾尖</text>
+<text x="115" y="203" class="label" fill="#16A34A">小鼠左侧</text>
+<text x="910" y="203" class="label" fill="#DC2626">小鼠右侧</text>
+<text x="510" y="203" class="label" fill="#4B5563">头部 ↑</text>
+<text x="1190" y="225" font-size="30" font-weight="700" fill="#111827">关键点编号与配置名</text>
+<line x1="1188" y1="238" x2="1708" y2="238" stroke="#CBD5E1" stroke-width="3"/>
+<circle cx="1201" cy="274" r="9" fill="#2563EB"/>
+<text x="1225" y="280" class="rowzh">01</text>
+<text x="1280" y="280" class="rowzh">鼻尖</text>
+<text x="1405" y="280" class="row">nose</text>
+<rect x="1178" y="302" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="322" r="9" fill="#16A34A"/>
+<text x="1225" y="328" class="rowzh">02</text>
+<text x="1280" y="328" class="rowzh">左耳</text>
+<text x="1405" y="328" class="row">left_ear</text>
+<circle cx="1201" cy="370" r="9" fill="#DC2626"/>
+<text x="1225" y="376" class="rowzh">03</text>
+<text x="1280" y="376" class="rowzh">右耳</text>
+<text x="1405" y="376" class="row">right_ear</text>
+<rect x="1178" y="398" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="418" r="9" fill="#2563EB"/>
+<text x="1225" y="424" class="rowzh">04</text>
+<text x="1280" y="424" class="rowzh">颈部</text>
+<text x="1405" y="424" class="row">neck</text>
+<circle cx="1201" cy="466" r="9" fill="#16A34A"/>
+<text x="1225" y="472" class="rowzh">05</text>
+<text x="1280" y="472" class="rowzh">左前肢</text>
+<text x="1405" y="472" class="row">left_front_limb</text>
+<rect x="1178" y="494" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="514" r="9" fill="#DC2626"/>
+<text x="1225" y="520" class="rowzh">06</text>
+<text x="1280" y="520" class="rowzh">右前肢</text>
+<text x="1405" y="520" class="row">right_front_limb</text>
+<circle cx="1201" cy="562" r="9" fill="#16A34A"/>
+<text x="1225" y="568" class="rowzh">07</text>
+<text x="1280" y="568" class="rowzh">左后肢</text>
+<text x="1405" y="568" class="row">left_hind_limb</text>
+<rect x="1178" y="590" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="610" r="9" fill="#DC2626"/>
+<text x="1225" y="616" class="rowzh">08</text>
+<text x="1280" y="616" class="rowzh">右后肢</text>
+<text x="1405" y="616" class="row">right_hind_limb</text>
+<circle cx="1201" cy="658" r="9" fill="#16A34A"/>
+<text x="1225" y="664" class="rowzh">09</text>
+<text x="1280" y="664" class="rowzh">左前爪</text>
+<text x="1405" y="664" class="row">left_front_claw</text>
+<rect x="1178" y="686" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="706" r="9" fill="#DC2626"/>
+<text x="1225" y="712" class="rowzh">10</text>
+<text x="1280" y="712" class="rowzh">右前爪</text>
+<text x="1405" y="712" class="row">right_front_claw</text>
+<circle cx="1201" cy="754" r="9" fill="#16A34A"/>
+<text x="1225" y="760" class="rowzh">11</text>
+<text x="1280" y="760" class="rowzh">左后爪</text>
+<text x="1405" y="760" class="row">left_hind_claw</text>
+<rect x="1178" y="782" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="802" r="9" fill="#DC2626"/>
+<text x="1225" y="808" class="rowzh">12</text>
+<text x="1280" y="808" class="rowzh">右后爪</text>
+<text x="1405" y="808" class="row">right_hind_claw</text>
+<circle cx="1201" cy="850" r="9" fill="#2563EB"/>
+<text x="1225" y="856" class="rowzh">13</text>
+<text x="1280" y="856" class="rowzh">背部</text>
+<text x="1405" y="856" class="row">back</text>
+<rect x="1178" y="878" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="898" r="9" fill="#2563EB"/>
+<text x="1225" y="904" class="rowzh">14</text>
+<text x="1280" y="904" class="rowzh">尾根</text>
+<text x="1405" y="904" class="row">root_tail</text>
+<circle cx="1201" cy="946" r="9" fill="#2563EB"/>
+<text x="1225" y="952" class="rowzh">15</text>
+<text x="1280" y="952" class="rowzh">尾中</text>
+<text x="1405" y="952" class="row">mid_tail</text>
+<rect x="1178" y="974" width="540" height="46" rx="8" fill="#F8FAFC"/>
+<circle cx="1201" cy="994" r="9" fill="#2563EB"/>
+<text x="1225" y="1000" class="rowzh">16</text>
+<text x="1280" y="1000" class="rowzh">尾尖</text>
+<text x="1405" y="1000" class="row">tip_tail</text>
+<line x1="1188" y1="1035" x2="1708" y2="1035" stroke="#CBD5E1" stroke-width="3"/>
+<text x="1190" y="1082" font-size="22" font-weight="700" fill="#111827">颜色分组</text>
+<circle cx="1200" cy="1112" r="10" fill="#2563EB"/><text x="1220" y="1119" class="row">身体中线</text>
+<circle cx="1375" cy="1112" r="10" fill="#16A34A"/><text x="1395" y="1119" class="row">解剖左侧</text>
+<circle cx="1550" cy="1112" r="10" fill="#DC2626"/><text x="1570" y="1119" class="row">解剖右侧</text>
+</svg>
