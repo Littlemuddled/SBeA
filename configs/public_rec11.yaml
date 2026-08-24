@@ -69,7 +69,7 @@ dataset:
     calibration_index: 2
     sync_offset_frames: 0
 calibration:
-  format: matlab
+  format: matlab # matlab 或者 opencv_yaml
   path: /mnt/nas/rat_analyze/SBeA/data/public/rec11/calibration.mat
   length_unit: mm
   use_distortion: false
@@ -138,9 +138,9 @@ arena:
   - left_hind_claw
   - right_hind_claw
   rois: []
-identity:
-  source: model
-  class_names:
+identity:  # 身份识别与时序修正配置，用于将分割轨迹绑定到真实动物ID，并减少跨帧身份交换
+  source: model  # 身份来源；model表示使用EfficientNet-B4模型预测，provided_csv表示直接读取已有身份结果
+  class_names:  # 身份模型全部输出类别的名称及固定顺序，必须与模型最后一层类别索引完全一致，不能随意调整
   - A1
   - A10
   - A2
@@ -151,17 +151,15 @@ identity:
   - A7
   - A8
   - A9
-  correction: temporal_viterbi
-  temporal_state_mode: auto
-  temporal_motion_scale: 5.0
-  temporal_motion_weight: 8.0
-  temporal_switch_penalty: 100.0
-  temporal_max_states: 120
-  temporal_beam_width: 32
-  temporal_candidate_states: 256
-  coordinate_track_order:
-  - 1
-  - 0
+  correction: temporal_viterbi  # 使用时序Viterbi联合身份概率、3D运动连续性和身份切换代价，寻找整段视频的最优身份序列
+  temporal_state_mode: auto  # 自动选择状态搜索方式；身份排列数较少时精确穷举，超过上限时自动改用束搜索
+  temporal_motion_scale: 5.0  # 将相邻帧3D运动距离除以该值进行归一化；数值越小，对相同位移的惩罚越强
+  temporal_motion_weight: 8.0  # 3D轨迹运动连续性在Viterbi转移代价中的权重；越大越倾向保持平滑连续轨迹
+  temporal_switch_penalty: 100.0  # 相邻帧改变身份分配的额外惩罚；越大越不允许频繁交换身份，但过大可能保留错误身份
+  temporal_max_states: 120  # 精确Viterbi允许穷举的最大身份排列状态数，理论状态数为动物数量的阶乘
+  temporal_beam_width: 32  # 束搜索每帧最多保留的最优状态数量，仅在实际使用beam模式时生效
+  temporal_candidate_states: 256  # 束搜索每帧最多生成和评估的候选身份状态数，必须不小于temporal_beam_width
+  coordinate_track_order: [1, 0]  # ReID轨迹到3D重建轨迹的索引映射；ReID轨迹0对应3D轨迹1，ReID轨迹1对应3D轨迹0
 models:
   segmentation:
     backend: vistr
@@ -174,130 +172,81 @@ models:
     checkpoint: /mnt/nas/rat_analyze/SBeA/models/public/reid_rec11.pt
 inference:
   device: cuda:0
-  segmentation_clip_length: 9
-  batch_size: 1
-  identity_batch_size: 64
-  triangulation_mode: robust_subset
-  triangulation_min_views: 2
-  robust_reprojection_threshold_px: 45.0
-  cross_view_matching_mode: auto
-  cross_view_matching_beam_width: 64
-  cross_view_matching_min_cameras_before_prune: 3
-  cross_view_matching_max_exhaustive_candidates: 4096
-  max_mean_reprojection_px: 100.0
-quality:
-  fail_on_threshold: true
-  max_nan_fraction: 0.0
-  max_mean_reprojection_px: 50.0
-  max_p95_reprojection_px: 100.0
-  max_frame_mean_reprojection_px: 100.0
-  max_camera_p95_reprojection_px: 300.0
-  maximum_identity_switch_frames: 2
-  maximum_point_jump: 300.0
-  maximum_bone_length: 300.0
-  top_k_reprojection_frames: 4
-behavior:
-  enabled: true
-  social_features:
-    center_keypoint: back
-    scale_keypoint: root_tail
-    target_length: 25.0
-    speed_smoothing_span: 30
-    selected_coordinates:
-      nose:
-      - x
-      - y
-      - z
-      left_ear:
-      - x
-      - y
-      - z
-      right_ear:
-      - x
-      - y
-      - z
-      neck:
-      - x
-      - y
-      - z
-      left_front_limb:
-      - x
-      - y
-      - z
-      right_front_limb:
-      - x
-      - y
-      - z
-      left_hind_limb:
-      - x
-      - y
-      - z
-      right_hind_limb:
-      - x
-      - y
-      - z
-      left_front_claw:
-      - x
-      - y
-      - z
-      right_front_claw:
-      - x
-      - y
-      - z
-      left_hind_claw:
-      - x
-      - y
-      - z
-      right_hind_claw:
-      - x
-      - y
-      - z
-      back:
-      - z
-      root_tail:
-      - x
-      - z
-  l1:
-    neighbors: 80
-    umap_min_dist: 0.3
-    cluster_count: 96
-    kmeans_repetitions: 50
-    maximum_segment_length: 5
-    batch_length: 9000
-    random_seed: 1234
-  l2:
-    cluster_count: 4
-    minimum_length: 3
-    maximum_length: 12
-    kernel_sigma: 30.0
-    kmeans_repetitions: 50
-    maximum_iterations: 30
-    random_seed: 1234
-  map:
-    random_seed: 43
-    frame_neighbors: 199
-    module_neighbors: 199
-    umap_min_dist: 0.051
-    dtak_sigma: 1.0
-    density_precision: 0.01
-    density_sigma: 24.0
-    parameter_scope: rec11 30-second robust45 continuity-selected temporal-viterbi
-      k=4 public-data validation
-  consensus:
-    seeds:
-    - 43
-    - 44
-    - 46
-    - 47
-    - 48
-    - 49
-    - 50
-    - 52
-    - 55
-    cluster_count: 3
-    embedding_seed: 0
-    embedding_neighbors: 78
-    embedding_min_dist: 0.051
-    maximum_modules: 5000
-    minimum_mean_member_ari: 0.5
-    minimum_leave_one_out_ari: 0.9
+  segmentation_clip_length: 9  # VisTR每次联合处理的连续帧数，必须与模型训练配置一致，处理总帧数需能被该值整除
+  batch_size: 1  # DeepLabCut二维关键点推理批大小，当前TensorFlow推理实现固定要求为1
+  identity_batch_size: 64  # EfficientNet-B4身份识别批大小，增大可提高GPU利用率，显存不足时减小
+  triangulation_mode: robust_subset  # 使用鲁棒视角子集三角化，通过重投影误差识别并剔除异常视角
+  triangulation_min_views: 2  # 每个三维关键点至少需要的有效相机视角数，双目三角化的最低值为2
+  robust_reprojection_threshold_px: 45.0  # 单视角重投影内点阈值，误差超过45像素的观测可能被视为异常并剔除
+  cross_view_matching_mode: auto  # 自动选择跨视角匹配策略，候选较少时穷举，候选过多时使用束搜索
+  cross_view_matching_beam_width: 64  # 束搜索每次剪枝后最多保留64个候选映射，仅在beam模式下生效
+  cross_view_matching_min_cameras_before_prune: 3  # 至少完成3台相机的组合后才进行束搜索剪枝，避免过早删除正确匹配
+  cross_view_matching_max_exhaustive_candidates: 4096  # auto模式允许穷举的每帧最大候选数，超过4096时切换为束搜索
+  max_mean_reprojection_px: 100.0  # 整段3D重建允许的平均重投影误差上限，超过100像素时质量门禁判定失败
+quality:  # 最终质量验收配置，用于检查3D重建精度、轨迹连续性、身份稳定性和骨架合理性
+  fail_on_threshold: true  # 任一质量指标超过阈值时立即判定流程失败；关闭后仅记录失败报告，但完整流水线仍要求质量报告通过
+  max_nan_fraction: 0.0  # 身份修正后3D坐标允许的NaN比例上限，0.0表示不允许出现任何NaN值
+  max_mean_reprojection_px: 50.0  # 全部帧、动物、关键点和选中视角的整体平均重投影误差上限，单位为像素
+  max_p95_reprojection_px: 100.0  # 全部有效重投影误差第95百分位上限，表示至少95%的观测误差应不超过100像素
+  max_frame_mean_reprojection_px: 100.0  # 单帧平均重投影误差的最大允许值，任意一帧超过100像素即判定失败
+  max_camera_p95_reprojection_px: 300.0  # 每台相机各自重投影误差第95百分位的上限，用于发现某个视角标定或关键点异常
+  maximum_identity_switch_frames: 2  # 相邻帧间身份分配发生变化的帧数上限，超过2帧说明可能存在频繁身份交换
+  maximum_point_jump: 300.0  # 同一动物同一关键点在相邻帧之间允许的最大3D位移，单位与相机标定坐标一致
+  maximum_bone_length: 300.0  # 配置骨架中任意相连关键点之间允许的最大3D距离，单位与相机标定坐标一致
+  top_k_reprojection_frames: 4  # 选取平均重投影误差最高的4帧，生成多视角重投影标记图供人工检查
+behavior:  # 社会行为分析配置，负责从带身份的3D轨迹生成社会特征、行为切片、DTAK聚类和行为图谱
+  enabled: true  # 是否启用社会行为分析；true表示运行社会特征、L1、L2、行为图谱和共识聚类阶段
+  social_features:  # 社会特征配置，生成姿态差异、关键点速度以及两只动物之间的身体距离特征
+    center_keypoint: back  # 姿态中心化使用的参考关键点，每帧所有关键点坐标减去back坐标以消除整体位置影响
+    scale_keypoint: root_tail  # 体型尺度参考关键点，使用back到root_tail的中位距离估计每只动物的缩放比例
+    target_length: 25.0  # 将back到root_tail的中位距离归一化到25，减少不同动物体型差异对聚类的影响
+    speed_smoothing_span: 30  # 关键点速度移动平均窗口；当前实现会把偶数30调整为29帧，30 FPS下约为0.97秒
+    selected_coordinates:  # 参与两只动物相对姿态差异计算的关键点坐标轴，未列出的关键点或坐标轴不会进入该特征
+      nose: [x, y, z]  # 使用鼻尖的三维坐标
+      left_ear: [x, y, z]  # 使用左耳的三维坐标
+      right_ear: [x, y, z]  # 使用右耳的三维坐标
+      neck: [x, y, z]  # 使用颈部的三维坐标
+      left_front_limb: [x, y, z]  # 使用左前肢的三维坐标
+      right_front_limb: [x, y, z]  # 使用右前肢的三维坐标
+      left_hind_limb: [x, y, z]  # 使用左后肢的三维坐标
+      right_hind_limb: [x, y, z]  # 使用右后肢的三维坐标
+      left_front_claw: [x, y, z]  # 使用左前爪的三维坐标
+      right_front_claw: [x, y, z]  # 使用右前爪的三维坐标
+      left_hind_claw: [x, y, z]  # 使用左后爪的三维坐标
+      right_hind_claw: [x, y, z]  # 使用右后爪的三维坐标
+      back: [z]  # 背部只使用垂直高度z，避免重复引入作为中心点的平面坐标
+      root_tail: [x, z]  # 尾根使用前后方向x和垂直方向z，不使用横向y
+  l1:  # 一级行为分解，对运动、速度和动物间距离三种特征分别执行UMAP、KMeans和帧级初步切片
+    neighbors: 80  # L1 UMAP计算每帧局部结构时使用的近邻数量，越大越关注全局结构
+    umap_min_dist: 0.3  # L1 UMAP嵌入中样本允许的最小距离，越小簇越紧密，越大分布越平滑
+    cluster_count: 96  # 每种特征模态的KMeans细粒度姿态类别数，不是最终行为类别数
+    kmeans_repetitions: 50  # KMeans使用不同初始中心重复运行50次并选择最佳结果，提高聚类稳定性
+    maximum_segment_length: 5  # L1连续片段允许的最大长度为5帧，即使标签不变也会在达到该长度时切分
+    batch_length: 9000  # 每批独立执行UMAP和KMeans的最大帧数；当前900帧数据只会形成一个批次
+    random_seed: 1234  # L1 UMAP和KMeans随机种子，用于保证相同输入和参数下结果可复现
+  l2:  # 二级行为切分配置，使用传播相似度初始化和官方语义ACA迭代生成行为模块
+    cluster_count: 4  # 每种L1特征模态在ACA中的类别数量，不等于最终行为图谱或共识聚类类别数
+    minimum_length: 3  # L2初始化片段的最小长度，单位是L1片段数量，不是原始视频帧数
+    maximum_length: 12  # L2初始化及ACA片段允许的最大长度，单位是L1片段数量
+    kernel_sigma: 30.0  # 将L1嵌入欧氏距离转换为高斯相似度时的尺度，越大相似度衰减越慢
+    kmeans_repetitions: 50  # L2传播谱聚类初始化时KMeans重复运行次数，用于降低随机初始化影响
+    maximum_iterations: 30  # ACA交替更新片段边界和类别的最大迭代次数，达到上限后保留最后一个数值有效结果
+    random_seed: 1234  # L2传播聚类及必要的随机回退初始化种子，保证初始化过程可复现
+  map:  # 单随机种子行为图谱配置，执行帧级UMAP、模块DTAK、模块UMAP、密度分水岭聚类和转换图构建
+    random_seed: 43  # 单次行为图谱中帧级和模块级UMAP使用的随机种子，同时作为共识聚类的一个成员
+    frame_neighbors: 199  # 帧级UMAP使用的近邻数量，用于把原始社会特征降到二维行为轨迹
+    module_neighbors: 199  # 模块级UMAP使用的近邻数量，用于把DTAK模块相似度矩阵嵌入二维空间
+    umap_min_dist: 0.051  # 帧级和模块级UMAP的最小距离，控制二维嵌入中行为模块的紧密程度
+    dtak_sigma: 1.0  # DTAK内部高斯局部相似度尺度，决定两个模块对应位置差异对最终相似度的影响强度
+    density_precision: 0.01  # 将标准化模块UMAP坐标离散到密度网格时的网格分辨率，越小网格越精细且内存占用越高
+    density_sigma: 24.0  # 模块密度图高斯平滑的标准差，单位为密度网格单元，影响分水岭得到的簇数量和边界
+    parameter_scope: "rec11 30-second robust45 continuity-selected temporal-viterbi k=4 public-data validation"  # 记录本组行为图谱参数适用的数据和实验条件，仅用于结果追溯，不参与算法计算
+  consensus:  # 多随机种子共识聚类配置，通过多次行为图谱的模块共分配关系生成更稳定的最终行为类别
+    seeds: [43, 44, 46, 47, 48, 49, 50, 52, 55]  # 分别重复运行单seed行为图谱的9个随机种子，必须唯一、至少3个且总数为奇数
+    cluster_count: 3  # 最终共识聚类固定划分为3个粗粒度行为类别，这才是最终需要人工命名的行为数量
+    embedding_seed: 0  # 共识UMAP可视化使用的随机种子，只影响图上坐标，不影响最终共识类别标签
+    embedding_neighbors: 78  # 共识共分配矩阵UMAP可视化的近邻数，只影响共识图谱布局，不参与最终标签计算
+    embedding_min_dist: 0.051  # 共识UMAP可视化的最小距离，只控制图中模块的聚集程度，不影响最终聚类标签
+    maximum_modules: 5000  # 允许构建共分配矩阵的最大行为模块数，防止异常输入产生过大的平方矩阵并耗尽内存
+    minimum_mean_member_ari: 0.5  # 最终共识标签与所有单seed帧级标签之间平均ARI的最低门槛，低于0.5则稳定性验收失败
+    minimum_leave_one_out_ari: 0.9  # 每次移除一个seed重建共识后与完整共识结果ARI的最低门槛，低于0.9则验收失败
