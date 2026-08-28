@@ -27,7 +27,7 @@ SBeA/
 | `sbea.pose` | 掩码裁剪和 DeepLabCut 推理 |
 | `sbea.identity` | EfficientNet 推理和身份连续性修正 |
 | `sbea.multiview` | 多视角同步与几何工具 |
-| `sbea.reconstruction` | 跨视角匹配、三角化、地面校正和 MAT/NPZ 输出 |
+| `sbea.reconstruction` | 跨视角匹配、三角化、地面校正和 NPZ 输出 |
 | `sbea.behavior` | 行为切分、聚类、共识聚类和图谱 |
 | `sbea.visualization` | 各阶段图片、视频和行为审阅材料 |
 | `sbea.monitoring` | PID、CPU、内存、GPU、显存和耗时采样 |

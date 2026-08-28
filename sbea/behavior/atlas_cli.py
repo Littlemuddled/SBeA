@@ -14,7 +14,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import h5py
 import networkx as nx
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -79,15 +78,7 @@ def load_social_features(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray
         if not required <= set(source.files):
             raise KeyError(f"Missing arrays: {sorted(required - set(source.files))}")
         return source["selseg"], source["speed"], source["dist_body"]
-    if path.suffix.lower() == ".mat":
-        with h5py.File(path, "r") as handle:
-            raw = handle["SBeA/RawData"]
-            speed = np.stack(
-                [np.asarray(handle[reference]) for reference in raw["speed"][()].ravel()],
-                axis=1,
-            )
-            return np.asarray(raw["selseg"]), speed, np.asarray(raw["dist_body"])
-    raise ValueError("social-features must be an NPZ or MATLAB v7.3 MAT file")
+    raise ValueError("social-features must be a Python NPZ archive")
 
 
 def main(argv: list[str] | None = None) -> int:

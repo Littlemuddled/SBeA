@@ -52,7 +52,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="sbea-behavior-content-") as temporary:
         root = Path(temporary)
-        copied_id3d = root / "input-id3d.mat"
+        copied_id3d = root / "input-id3d.npz"
         shutil.copy2(source_id3d, copied_id3d)
         source["project"]["name"] = "behavior_input_content_fingerprint_test"
         source["project"]["output_dir"] = str(root / "output")

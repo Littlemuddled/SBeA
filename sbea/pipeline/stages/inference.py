@@ -56,10 +56,10 @@ def _ensure_identity_artifact_alias(source: Path, alias: Path, description: str)
         raise RuntimeError(f"Identity {description} atomic copy verification failed: {alias}")
 
 
-def _ensure_standard_identity_mat(model_id3d: Path, standard_id3d: Path) -> None:
+def _ensure_standard_identity_npz(model_id3d: Path, standard_id3d: Path) -> None:
     """原子生成最终带身份3D标准名，并拒绝同名文件指向不同数值产物。"""
 
-    _ensure_identity_artifact_alias(model_id3d, standard_id3d, "MAT")
+    _ensure_identity_artifact_alias(model_id3d, standard_id3d, "NPZ")
 
 
 def _ensure_identity_csv_aliases(stage_root: Path, output_stem: str) -> list[str]:
@@ -142,6 +142,47 @@ def run_segmentation(config: PipelineConfig, device: str, resume: bool) -> None:
     """逐相机运行 VisTR，保留原始/校正 RLE 和时序跟踪诊断。"""
     stage_root = config.output_dir / "stages" / "segmentation"
     status_path = stage_root / "status.json"
+    external_root = config.raw.get("inputs", {}).get("segmentation_root")
+    if external_root:
+        external_root = Path(external_root)
+        stage_root.mkdir(parents=True, exist_ok=True)
+        summaries = []
+        for camera in config.cameras:
+            stem = Path(camera["video"]).stem
+            source_dir = external_root / camera["name"]
+            source_json = source_dir / f"{stem}-correctedresult.json"
+            if not source_json.is_file() or source_json.stat().st_size == 0:
+                raise RuntimeError(f"Missing external segmentation input: {source_json}")
+            target_dir = stage_root / camera["name"]
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_json, target_dir / source_json.name)
+            payload = json.loads(source_json.read_text(encoding="utf-8"))
+            frame_count = len(payload.get("annotations", [{}])[0].get("segmentations", []))
+            summary = {
+                "success": True,
+                "external_input": True,
+                "source": str(source_json),
+                "frame_count": frame_count,
+                "instance_count": int(config.raw["dataset"]["animal_count"]),
+                "output_files": [source_json.name],
+            }
+            summary_path = target_dir / f"{stem}-vistr-summary.json"
+            summary_path.write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            summaries.append(summary)
+        atomic_json(
+            status_path,
+            {
+                "success": True,
+                "external_input": True,
+                "source_root": str(external_root),
+                "camera_count": len(summaries),
+                "started_at": time.time(),
+                "finished_at": time.time(),
+            },
+        )
+        return
     checkpoint = Path(config.raw["models"]["segmentation"]["checkpoint"])
     maximum = requested_frame_count(config)
     clip_length = int(config.raw.get("inference", {}).get("segmentation_clip_length", 9))
@@ -192,6 +233,34 @@ def run_pose2d(config: PipelineConfig, device: str, resume: bool) -> None:
     maximum = requested_frame_count(config)
     expected = {"instance_count": config.raw["dataset"]["animal_count"],
                 "keypoint_count": len(config.keypoints)}
+    external_root = config.raw.get("inputs", {}).get("pose_root")
+    if external_root:
+        external_root = Path(external_root)
+        stage_root.mkdir(parents=True, exist_ok=True)
+        for camera in config.cameras:
+            source_dir = external_root / camera["name"]
+            source_npz = source_dir / "dlc_video_poses.npz"
+            source_summary = source_dir / "dlc_video_summary.json"
+            if not source_npz.is_file() or source_npz.stat().st_size == 0:
+                raise RuntimeError(f"Missing external pose input: {source_npz}")
+            if not source_summary.is_file() or source_summary.stat().st_size == 0:
+                raise RuntimeError(f"Missing external pose summary: {source_summary}")
+            target_dir = stage_root / camera["name"]
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_npz, target_dir / source_npz.name)
+            shutil.copy2(source_summary, target_dir / source_summary.name)
+        atomic_json(
+            status_path,
+            {
+                "success": True,
+                "external_input": True,
+                "source_root": str(external_root),
+                "camera_count": len(config.cameras),
+                "started_at": time.time(),
+                "finished_at": time.time(),
+            },
+        )
+        return
     if resume and status_path.is_file():
         status = json.loads(status_path.read_text(encoding="utf-8"))
         if status.get("success") is True:
@@ -244,10 +313,10 @@ def run_pose2d(config: PipelineConfig, device: str, resume: bool) -> None:
 
 
 def run_reconstruction(config: PipelineConfig, resume: bool) -> None:
-    """跨视角匹配、三角化、地面旋转并同时写 MAT/NPZ 三维结果。
+    """跨视角匹配、三角化、地面旋转并写入 NPZ 三维结果。
 
     identity.source=model 时这里只写临时轨迹列标签；真正的动物身份由后续
-    identity 阶段根据 EfficientNet 概率和时序连续性写入 model-id3d。
+    identity 阶段根据 EfficientNet 概率和时序连续性写入 model-id3d.npz。
     """
     stage_root = config.output_dir / "stages" / "reconstruction"
     status_path = stage_root / "status.json"
@@ -386,14 +455,14 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
     }
     stem = str(config.raw["dataset"].get("output_stem", config.raw["project"]["name"]))
     model_output_stem = f"{stem}-model"
-    model_id3d = stage_root / f"{model_output_stem}-id3d.mat"
-    standard_id3d = stage_root / f"{stem}-id3d.mat"
+    model_id3d = stage_root / f"{model_output_stem}-id3d.npz"
+    standard_id3d = stage_root / f"{stem}-id3d.npz"
     if resume and status_path.is_file():
         status = json.loads(status_path.read_text(encoding="utf-8"))
         if status.get("success") is True:
             summary = checked_summary(summary_path, expected)
             checked_output_files(stage_root, summary)
-            _ensure_standard_identity_mat(model_id3d, standard_id3d)
+            _ensure_standard_identity_npz(model_id3d, standard_id3d)
             csv_aliases = _ensure_identity_csv_aliases(stage_root, model_output_stem)
             outputs = list(summary.get("output_files", []))
             missing_aliases = [
@@ -402,7 +471,7 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
             if missing_aliases:
                 outputs.extend(missing_aliases)
                 summary["output_files"] = outputs
-                summary["standard_identity_mat"] = standard_id3d.name
+                summary["standard_identity_npz"] = standard_id3d.name
                 summary["prefixed_identity_csvs"] = csv_aliases
                 atomic_json(summary_path, summary)
             print("resume: validated identity outputs")
@@ -472,14 +541,14 @@ def run_identity(config: PipelineConfig, device: str, resume: bool) -> None:
         raise RuntimeError(
             f"Identity frame_count={summary.get('frame_count')} expected={maximum}"
         )
-    _ensure_standard_identity_mat(model_id3d, standard_id3d)
+    _ensure_standard_identity_npz(model_id3d, standard_id3d)
     csv_aliases = _ensure_identity_csv_aliases(stage_root, model_output_stem)
     outputs = list(summary.get("output_files", []))
     for name in [standard_id3d.name, *csv_aliases]:
         if name not in outputs:
             outputs.append(name)
     summary["output_files"] = outputs
-    summary["standard_identity_mat"] = standard_id3d.name
+    summary["standard_identity_npz"] = standard_id3d.name
     summary["prefixed_identity_csvs"] = csv_aliases
     atomic_json(summary_path, summary)
     checked_output_files(stage_root, summary)
@@ -519,7 +588,12 @@ def run_quality_report(config: PipelineConfig, resume: bool) -> None:
             config.output_dir / "stages" / "reconstruction" / f"{stem}-reconstruction.npz",
         )
     )
-    pose_root = Path(settings.get("pose_root", config.output_dir / "stages" / "pose2d"))
+    pose_root = Path(
+        settings.get(
+            "pose_root",
+            configured_input_path(config, "pose_root", config.output_dir / "stages" / "pose2d"),
+        )
+    )
     if not reconstruction.is_file():
         raise RuntimeError(f"Missing reconstruction for quality report: {reconstruction}")
     command = [

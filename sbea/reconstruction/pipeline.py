@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把多视角二维姿态重建为 raw3d、rot3d 和 id3d。"""
+"""把多视角二维姿态重建为 Python 原生 NPZ 三维轨迹。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.io import loadmat, savemat
 
 
 from sbea.calibration import MultiCameraCalibration, load_calibration
@@ -21,7 +20,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pose-root", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, required=True)
     parser.add_argument(
-        "--calibration-format", choices=("matlab", "opencv_yaml"), default="matlab"
+        "--calibration-format", choices=("npz", "opencv_yaml"), default="npz"
     )
     parser.add_argument("--use-distortion", action="store_true")
     parser.add_argument("--corrected-identity-csv", type=Path, required=True)
@@ -33,7 +32,7 @@ def parse_args() -> argparse.Namespace:
         "--diagnostic-output-on-quality-failure",
         action="store_true",
         help=(
-            "超出重投影门限时仍写带quality_passed=false的诊断MAT/NPZ/JSON，"
+            "超出重投影门限时仍写带quality_passed=false的诊断NPZ/JSON，"
             "写完后保持非零退出；不得作为验收成功产物"
         ),
     )
@@ -84,8 +83,8 @@ def load_camera_poses(root: Path, camera_names: list[str]) -> tuple[np.ndarray, 
             file_names = [str(value) for value in payload["keypoint_names"]]
         if points.ndim != 4 or points.shape[-1] != 3:
             raise RuntimeError(f"Unexpected pose shape in {path}: {points.shape}")
-        if not np.isfinite(points).all():
-            raise RuntimeError(f"Non-finite 2D pose values in {path}")
+        if np.isinf(points).any():
+            raise RuntimeError(f"Infinite 2D pose values in {path}")
         if not names:
             names = file_names
         elif file_names != names:
@@ -126,13 +125,23 @@ def reconstruct_mapping(
     for animal in range(animal_count):
         instance_indices = mapping[:, animal]
         for keypoint in range(keypoint_count):
-            confidence = frame_points[np.arange(camera_count), instance_indices, keypoint, 2]
-            valid = confidence >= score_threshold
-            if valid.sum() < 2:
-                selected_views = np.argsort(confidence)[-2:]
-                valid = np.zeros(camera_count, dtype=bool)
-                valid[selected_views] = True
             observations = frame_points[np.arange(camera_count), instance_indices, keypoint, :2]
+            confidence = frame_points[np.arange(camera_count), instance_indices, keypoint, 2]
+            valid = (
+                (confidence >= score_threshold)
+                & np.isfinite(confidence)
+                & np.isfinite(observations).all(axis=1)
+            )
+            if valid.sum() < 2:
+                candidates = np.flatnonzero(
+                    np.isfinite(confidence) & np.isfinite(observations).all(axis=1)
+                )
+                if candidates.size >= 2:
+                    selected_views = candidates[np.argsort(confidence[candidates])[-2:]]
+                    valid = np.zeros(camera_count, dtype=bool)
+                    valid[selected_views] = True
+                else:
+                    continue
             point = triangulate(observations[valid], calibration.projection[valid])
             coords[animal, keypoint] = point
             for camera in np.flatnonzero(valid):
@@ -207,10 +216,8 @@ def score_mappings(
         _, residuals = reconstruct_mapping(
             frame_points, raw_frame_points, calibration, mapping, score_threshold
         )
-        score = float(np.nanmean(residuals))
-        if not np.isfinite(score):
-            raise RuntimeError("Cross-view mapping produced a non-finite score")
-        scores[index] = score
+        finite = residuals[np.isfinite(residuals)]
+        scores[index] = float(np.mean(finite)) if finite.size else 1e12
     return scores
 
 
@@ -599,24 +606,27 @@ def main() -> int:
     flat_identity = id_coords.reshape(frame_count, -1)
 
     stem = args.output_stem
-    savemat(
-        args.output_dir / f"{stem}-raw3d.mat",
-        {"coords3d": flat_raw, "pair3d": pair3d, "err3d": err3d},
-        do_compression=True,
+    np.savez_compressed(
+        args.output_dir / f"{stem}-raw3d.npz",
+        coords3d=flat_raw,
+        coords3d_tensor=raw_coords,
+        pair3d=pair3d,
+        err3d=err3d,
+        identity_names=np.asarray(identity_names),
     )
-    savemat(
-        args.output_dir / f"{stem}-rot3d.mat",
-        {
-            "coords3d": flat_rotated,
-            "rotation3d": ground_rotation,
-            "translation3d": ground_translation,
-        },
-        do_compression=True,
+    np.savez_compressed(
+        args.output_dir / f"{stem}-rot3d.npz",
+        coords3d=flat_rotated,
+        coords3d_tensor=rotated_coords,
+        rotation3d=ground_rotation,
+        translation3d=ground_translation,
+        identity_names=np.asarray(identity_names),
     )
-    savemat(
-        args.output_dir / f"{stem}-id3d.mat",
-        {"coords3d": flat_identity, "name3d": np.asarray(identity_names, dtype=object)},
-        do_compression=True,
+    np.savez_compressed(
+        args.output_dir / f"{stem}-id3d.npz",
+        coords3d=flat_identity,
+        coords3d_tensor=id_coords,
+        name3d=np.asarray(identity_names),
     )
     np.savez_compressed(
         args.output_dir / f"{stem}-reconstruction.npz",
@@ -646,7 +656,10 @@ def main() -> int:
     identity_switches = int(np.count_nonzero(np.any(identity_for_track[1:] != identity_for_track[:-1], axis=1)))
     reference_comparison = None
     if args.reference_id3d is not None:
-        reference = np.asarray(loadmat(args.reference_id3d)["coords3d"][:frame_count], dtype=float)
+        with np.load(args.reference_id3d, allow_pickle=False) as reference_payload:
+            reference = np.asarray(reference_payload["coords3d"][:frame_count], dtype=float)
+            if reference.ndim == 4:
+                reference = reference.reshape(frame_count, -1)
         if reference.shape != flat_identity.shape:
             raise RuntimeError(f"Reference id3d shape mismatch: {reference.shape} vs {flat_identity.shape}")
         delta = flat_identity.reshape(frame_count, animal_count, keypoint_count, 3) - reference.reshape(
@@ -727,9 +740,9 @@ def main() -> int:
         "reference_id3d_comparison": reference_comparison,
         "score_threshold": args.score_threshold,
         "output_files": {
-            "raw3d": f"{stem}-raw3d.mat",
-            "rot3d": f"{stem}-rot3d.mat",
-            "id3d": f"{stem}-id3d.mat",
+            "raw3d": f"{stem}-raw3d.npz",
+            "rot3d": f"{stem}-rot3d.npz",
+            "id3d": f"{stem}-id3d.npz",
             "npz": f"{stem}-reconstruction.npz",
         },
     }

@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 
-def matlab_smooth(values: np.ndarray, span: int) -> np.ndarray:
+def centered_moving_average(values: np.ndarray, span: int) -> np.ndarray:
     """移动平均平滑；序列端点自动缩小窗口。"""
     values = np.asarray(values, dtype=np.float64)
     if values.ndim < 1 or values.shape[0] == 0:
@@ -102,7 +102,7 @@ def construct_social_features(
         ],
         axis=0,
     )
-    speed = matlab_smooth(instantaneous_speed, speed_smoothing_span)
+    speed = centered_moving_average(instantaneous_speed, speed_smoothing_span)
     animal_pairs = np.asarray(
         [
             (first, second)

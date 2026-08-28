@@ -13,7 +13,6 @@ import numpy as np
 import torch
 from efficientnet_pytorch import EfficientNet
 from PIL import Image
-from scipy.io import loadmat, savemat
 from torchvision import transforms as T
 
 from sbea.reid import correct_identity_sequence, create_multiview_crop, load_segmentations
@@ -292,11 +291,13 @@ def main() -> int:
         keypoint_names=keypoint_names,
     )
     flat_identity = identity_coords.reshape(frame_count, -1)
-    id3d_name = f"{args.output_stem}-id3d.mat"
-    savemat(
+    id3d_name = f"{args.output_stem}-id3d.npz"
+    np.savez_compressed(
         args.output_dir / id3d_name,
-        {"coords3d": flat_identity, "name3d": np.asarray(animal_ids, dtype=object)},
-        do_compression=True,
+        coords3d=identity_coords,
+        coords3d_flat=flat_identity,
+        name3d=np.asarray(animal_ids),
+        keypoint_names=keypoint_names,
     )
     reference_comparison = None
     if args.reference_csv is not None:
@@ -317,7 +318,10 @@ def main() -> int:
         }
     reference_id3d_comparison = None
     if args.reference_id3d is not None:
-        reference = np.asarray(loadmat(args.reference_id3d)["coords3d"][:frame_count], dtype=float)
+        with np.load(args.reference_id3d, allow_pickle=False) as reference_payload:
+            reference = np.asarray(reference_payload["coords3d"][:frame_count], dtype=float)
+            if reference.ndim == 4:
+                reference = reference.reshape(frame_count, -1)
         if reference.shape != flat_identity.shape:
             raise RuntimeError(f"Reference id3d shape {reference.shape} != {flat_identity.shape}")
         delta = identity_coords - reference.reshape(identity_coords.shape)

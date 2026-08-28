@@ -1,8 +1,8 @@
 schema_version: 1
 project:
   name: my_multiview_mice
-  output_dir: /mnt/nas/rat_analyze/SBeA/outputs/custom/my_multiview_mice
-  cache_dir: /mnt/nas/rat_analyze/SBeA/cache/custom/my_multiview_mice
+  output_dir: /mnt/nas/rat_analyze/SBeA/SBeA/outputs/custom/my_multiview_mice
+  cache_dir: /mnt/nas/rat_analyze/SBeA/SBeA/cache/custom/my_multiview_mice
   resume: true
 
 # Optional absolute roots for downstream-only reruns in a new output directory.
@@ -46,25 +46,25 @@ dataset:
     fail_on_confident_mismatch: true
   cameras:
     - name: top
-      video: /mnt/nas/rat_analyze/SBeA/data/custom/top.mp4
+      video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/top.mp4
       calibration_index: 0
       sync_offset_frames: 0
     - name: front
-      video: /mnt/nas/rat_analyze/SBeA/data/custom/front.mp4
+      video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/front.mp4
       calibration_index: 1
       sync_offset_frames: 0
     - name: left
-      video: /mnt/nas/rat_analyze/SBeA/data/custom/left.mp4
+      video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/left.mp4
       calibration_index: 2
       sync_offset_frames: 0
     - name: right
-      video: /mnt/nas/rat_analyze/SBeA/data/custom/right.mp4
+      video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/right.mp4
       calibration_index: 3
       sync_offset_frames: 0
 
 calibration:
   format: opencv_yaml
-  path: /mnt/nas/rat_analyze/SBeA/data/custom/calibration.yaml
+  path: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/calibration.yaml
   length_unit: mm
   use_distortion: true
   reprojection_warning_px: 20.0
@@ -123,13 +123,13 @@ arena:
 models:
   segmentation:
     backend: vistr
-    checkpoint: /mnt/nas/rat_analyze/SBeA/models/vistr/R50_multi_mice.pth
+    checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/vistr/R50_multi_mice.pth
   pose:
     backend: deeplabcut_tensorflow
-    checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/models/dlc/multi_mice/model.ckpt
+    checkpoint_prefix: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/dlc/multi_mice/model.ckpt
   identity:
     backend: efficientnet_b4
-    checkpoint: /mnt/nas/rat_analyze/SBeA/models/reid/efficientnet_b4.pth
+    checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/reid/efficientnet_b4.pth
 
 identity:
   source: model
@@ -190,13 +190,13 @@ training:
   frame_start: 0
   frame_count: 900
   yolact:
-    checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/yolact_resnet50.pth
+    checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/pretrained/yolact_resnet50.pth
     threshold: 0.05
     # Prefer a manually reviewed RLE JSON. Null uses yolact_pseudo/all_self_mask.json.
-    labels_json: /mnt/nas/rat_analyze/SBeA/data/yolact/my_mice-reviewed-masks.json
+    labels_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/yolact/my_mice-reviewed-masks.json
     labels_mask_start_frame: 0
     training_fraction: 0.8
-    training_initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/yolact_resnet50.pth
+    training_initial_checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/pretrained/yolact_resnet50.pth
     training_resume_checkpoint: null
     iterations: 100000
     batch_size: 8
@@ -208,7 +208,7 @@ training:
   coca:
     category_name: mouse
     # 正式训练必须由不同完整录像会话定义train/valid/test；文件格式见接入教程。
-    source_manifest: /mnt/nas/rat_analyze/SBeA/configs/my_project.coca_sources.json
+    source_manifest: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/my_project.coca_sources.json
     # 每个完整来源会话均匀采样背景帧，避免短clip背景残留原始动物。
     background_sample_count: 120
     # 拒绝几乎完全遮挡的形式非空标签；公开train-only面积分布选择使用10%。
@@ -226,7 +226,7 @@ training:
   vistr:
     # 统一训练入口会用dataset.animal_count设置每帧query和matcher数量；若不是2，
     # 动物数变化时会重置 query embedding，必须重新训练后才能用于推理。
-    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/models/pretrained/vistr.pth
+    initial_checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/pretrained/vistr.pth
     resume_checkpoint: null
     # 默认训练预算为30轮；所有 epoch 断点只在 valid 选模，test 最后只评价一次。
     epochs: 30
@@ -248,38 +248,38 @@ training:
         animal_id: mouse_01
         split: train
         cameras:
-          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          top: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
       - name: mouse02_day01_train
         animal_id: mouse_02
         split: train
         cameras:
-          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          top: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day01_train/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
       - name: mouse01_day02_val
         animal_id: mouse_01
         split: val
         cameras:
-          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_01/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          top: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_01/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
       - name: mouse02_day02_val
         animal_id: mouse_02
         split: val
         cameras:
-          top: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          front: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          left: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
-          right: {video: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/data/reid/mouse_02/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          top: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/top.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/top_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          front: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/front.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/front_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          left: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/left.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/left_masks.json, video_start_frame: 0, segmentation_start_index: 0}
+          right: {video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/right.mp4, segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/custom/reid/mouse_02/day02_val/right_masks.json, video_start_frame: 0, segmentation_start_index: 0}
     # 每一批新动物都必须重新采集身份训练视频，不能复用其他动物的分类头。
     initial_checkpoint: null
     resume_checkpoint: null
-    imagenet_checkpoint: /mnt/nas/rat_analyze/SBeA/models/backbones/efficientnet-b4-6ed6700e.pth
+    imagenet_checkpoint: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/backbones/efficientnet-b4-6ed6700e.pth
     random_model_initialization: false
     # 候选超参数必须只用独立 valid 选择，test 不得参与调参。
     epochs: 60
@@ -303,7 +303,7 @@ training:
     freeze_backbone: false
   dlc:
     # Point this at reviewed pose2d output; generated labels require manual correction.
-    pose_npz: /mnt/nas/rat_analyze/SBeA/outputs/custom/my_multiview_mice/stages/pose2d/top/dlc_video_poses.npz
+    pose_npz: /mnt/nas/rat_analyze/SBeA/SBeA/outputs/custom/my_multiview_mice/stages/pose2d/top/dlc_video_poses.npz
     project_name: my_mice_pose
     scorer: annotator
     crop_size: 320

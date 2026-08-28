@@ -12,13 +12,14 @@ UMAP 聚类和行为图谱。
 - `tests/`：单元、集成和端到端测试。
 - `configs/`：公开数据示例和自定义数据模板。
 - `local/`：本机工具、私有配置和临时文件，Git 完全忽略。
-- 数据、模型、缓存和输出统一放在 `/mnt/nas/rat_analyze/SBeA`。
+- 数据、模型、缓存和输出统一放在 `/mnt/nas/rat_analyze/SBeA/SBeA`；输入数据和模型在
+  `data/public_data`，运行产物在 `outputs`。
 
 ## 已验证链路
 
 ```text
-多视角视频
-  -> VisTR 实例分割与时序跟踪
+多视角视频（原生模式使用 VisTR；当前 rec11 回放使用已验收的 SAM3 mask）
+  -> 实例分割与时序跟踪
   -> DeepLabCut 二维关键点
   -> EfficientNet 身份识别
   -> 跨视角匹配与稳健三角化
@@ -28,8 +29,9 @@ UMAP 聚类和行为图谱。
 ```
 
 公开数据验收使用 4 个视角、每路 30 秒、900 帧、2 只鼠和 16 个关键点，已生成
-真实的 `raw3d.mat`、`rot3d.mat`、`id3d.mat`、86 个行为切片、3 个粗粒度行为簇
-以及所有阶段的图片和视频。详细结果见
+真实的 `raw3d.npz`、`rot3d.npz`、`id3d.npz`、81 个行为模块、3 个粗粒度行为簇
+以及分割、姿态和行为阶段的图片和视频。行为共识平均成员 ARI 为 `0.490265`，未通过 `0.5`
+稳定性门禁；详细结果见
 [PUBLIC_DATA_VALIDATION.md](docs/PUBLIC_DATA_VALIDATION.md)。
 
 ## 快速开始
@@ -38,7 +40,7 @@ UMAP 聚类和行为图谱。
 conda activate sbea
 python scripts/check_environment.py
 python scripts/run_pipeline.py \
-  --config configs/public_rec11.yaml \
+  --config configs/public_rec11_replay_npz.yaml \
   --device cuda:0
 ```
 
@@ -51,9 +53,9 @@ python scripts/train.py \
   --device cuda:0
 
 python scripts/evaluate.py reid \
-  --checkpoint /mnt/nas/rat_analyze/SBeA/models/my_project/reid.pt \
-  --manifest /mnt/nas/rat_analyze/SBeA/data/my_project/reid/manifest.csv \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/my_project/evaluation/reid \
+  --checkpoint /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/my_project/reid.pt \
+  --manifest /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/my_project/reid/manifest.csv \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/my_project/evaluation/reid \
   --device cuda:0
 
 python scripts/run_pipeline.py \

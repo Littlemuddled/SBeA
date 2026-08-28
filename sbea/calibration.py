@@ -1,7 +1,8 @@
-"""严格加载并统一 MATLAB MAT 与 OpenCV YAML 多相机标定。
+"""严格加载并统一 NPZ 与 OpenCV YAML 多相机标定。
 
 内部统一保存按配置相机顺序排列的 ``C×3×4`` 投影矩阵；OpenCV格式还保留内参、
-旋转、平移和畸变系数。所有形状和有限性在三角化前验证，禁止用缺失标定静默回退。
+旋转、平移和畸变系数。NPZ 是 Python 原生标定交换格式，所有形状和有限性在三角化前
+验证，禁止用缺失标定静默回退。
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ from typing import Any
 import cv2
 import numpy as np
 import yaml
-from scipy.io import loadmat
 
 
 def _matrix(value: Any, shape: tuple[int, ...], name: str) -> np.ndarray:
@@ -146,6 +146,67 @@ def _load_opencv_yaml(path: Path, use_distortion: bool) -> MultiCameraCalibratio
     )
 
 
+def _load_npz(path: Path, use_distortion: bool) -> MultiCameraCalibration:
+    """Load the canonical Python calibration archive.
+
+    Required array: ``projection`` with shape ``(cameras, 3, 4)``. Optional
+    OpenCV arrays are accepted so a future calibrated dataset can enable
+    distortion correction without changing the file format.
+    """
+
+    with np.load(path, allow_pickle=False) as payload:
+        if "projection" not in payload:
+            raise ValueError(f"NPZ calibration lacks projection: {path}")
+        projection = np.asarray(payload["projection"], dtype=float)
+        if projection.ndim != 3 or projection.shape[1:] != (3, 4):
+            raise ValueError(
+                f"NPZ calibration projection must have shape (C,3,4), got {projection.shape}"
+            )
+        if not np.isfinite(projection).all():
+            raise ValueError("NPZ calibration projection contains non-finite values")
+        intrinsics = rotations = translations = None
+        distortion: tuple[np.ndarray, ...] | None = None
+        optional = {"intrinsics", "rotations", "translations", "distortion"}
+        if use_distortion and not optional <= set(payload.files):
+            missing = sorted(optional - set(payload.files))
+            raise ValueError(
+                "NPZ calibration requires intrinsics, rotations, translations and distortion "
+                f"when distortion correction is enabled; missing {missing}"
+            )
+        if use_distortion:
+            intrinsics = np.asarray(payload["intrinsics"], dtype=float)
+            rotations = np.asarray(payload["rotations"], dtype=float)
+            translations = np.asarray(payload["translations"], dtype=float)
+            raw_distortion = np.asarray(payload["distortion"], dtype=float)
+            if raw_distortion.ndim != 2 or raw_distortion.shape[0] != projection.shape[0]:
+                raise ValueError(
+                    "NPZ calibration distortion must have shape (C, coefficients)"
+                )
+            distortion = tuple(
+                raw_distortion[index].reshape(-1) for index in range(len(raw_distortion))
+            )
+            if intrinsics.shape != (len(projection), 3, 3):
+                raise ValueError(f"NPZ intrinsics shape mismatch: {intrinsics.shape}")
+            if rotations.shape != (len(projection), 3, 3):
+                raise ValueError(f"NPZ rotations shape mismatch: {rotations.shape}")
+            if translations.shape != (len(projection), 3):
+                raise ValueError(f"NPZ translations shape mismatch: {translations.shape}")
+            if not all(
+                np.isfinite(value).all()
+                for value in (intrinsics, rotations, translations)
+            ):
+                raise ValueError("NPZ calibration extrinsics contain non-finite values")
+    return MultiCameraCalibration(
+        projection=projection,
+        source_format="npz",
+        use_distortion=use_distortion,
+        intrinsics=intrinsics,
+        rotations=rotations,
+        translations=translations,
+        distortion=distortion,
+    )
+
+
 def load_calibration(
     path: Path,
     source_format: str,
@@ -153,20 +214,8 @@ def load_calibration(
     use_distortion: bool = False,
 ) -> MultiCameraCalibration:
     """加载标定并按YAML中视频相机的``calibration_index``顺序重排。"""
-    if source_format == "matlab":
-        if use_distortion:
-            raise ValueError("MATLAB 标定文件未提供畸变系数")
-        payload = loadmat(path, squeeze_me=True, struct_as_record=False)
-        if "caliParams" not in payload:
-            raise ValueError(f"MATLAB calibration lacks caliParams: {path}")
-        raw = np.asarray(payload["caliParams"].cam_mat_all, dtype=float)
-        if raw.ndim != 3 or raw.shape[:2] != (3, 4):
-            raise ValueError(f"Unexpected SBeA projection matrix shape: {raw.shape}")
-        calibration = MultiCameraCalibration(
-            projection=raw.transpose(2, 0, 1),
-            source_format=source_format,
-            use_distortion=False,
-        )
+    if source_format == "npz":
+        calibration = _load_npz(path, use_distortion=use_distortion)
     elif source_format == "opencv_yaml":
         calibration = _load_opencv_yaml(path, use_distortion=use_distortion)
     else:

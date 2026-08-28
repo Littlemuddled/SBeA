@@ -7,15 +7,12 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.io import loadmat, savemat
-
-
 from sbea.social_features import construct_social_features
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--id3d", type=Path, required=True)
+    parser.add_argument("--id3d", type=Path, required=True, help="NPZ identity 3D archive")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--fps", type=float, required=True)
     parser.add_argument("--animal-count", type=int, default=2)
@@ -32,21 +29,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """读取MAT、构造特征并同时输出可复验的NPZ/MAT/JSON。"""
+    """读取 NPZ 三维轨迹并输出可复验的 NPZ/JSON。"""
 
     args = parse_args(argv)
     if args.animal_count < 2:
         raise ValueError("Social feature construction requires at least two animals")
-    payload = loadmat(args.id3d, squeeze_me=False, struct_as_record=False)
-    if "coords3d" not in payload:
-        raise KeyError(f"coords3d is absent from {args.id3d}")
-    coords3d = np.asarray(payload["coords3d"], dtype=np.float64)
-    expected_width = args.animal_count * args.keypoint_count * 3
-    if coords3d.ndim != 2 or coords3d.shape[1] != expected_width:
-        raise ValueError(f"coords3d shape {coords3d.shape} does not match width {expected_width}")
-    trajectories_xyz = coords3d.reshape(
-        coords3d.shape[0], args.animal_count, args.keypoint_count, 3
-    )
+    with np.load(args.id3d, allow_pickle=False) as payload:
+        if "coords3d" not in payload:
+            raise KeyError(f"coords3d is absent from {args.id3d}")
+        coords3d = np.asarray(payload["coords3d"], dtype=np.float64)
+    if coords3d.ndim == 4:
+        if coords3d.shape[1:] != (args.animal_count, args.keypoint_count, 3):
+            raise ValueError(f"coords3d shape {coords3d.shape} does not match configured tensor")
+    elif coords3d.ndim == 2:
+        expected_width = args.animal_count * args.keypoint_count * 3
+        if coords3d.shape[1] != expected_width:
+            raise ValueError(f"coords3d shape {coords3d.shape} does not match width {expected_width}")
+        coords3d = coords3d.reshape(coords3d.shape[0], args.animal_count, args.keypoint_count, 3)
+    else:
+        raise ValueError(f"coords3d must be 4D or flattened 2D, got {coords3d.shape}")
+    trajectories_xyz = coords3d
     selection = np.asarray([int(value) for value in args.selection.split(",")], dtype=bool)
     result = construct_social_features(
         trajectories_xyz,
@@ -59,21 +61,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(args.output_dir / "social_features.npz", trajectories_xyz=trajectories_xyz, **result)
-    savemat(
-        args.output_dir / "social_features.mat",
-        {
-            "centered_xyz": result["centered_xyz"],
-            "speed": result["speed"],
-            "dist_body": result["dist_body"],
-            "selseg": result["selseg"],
-            "selection": result["selection"],
-            "scale_factors": result["scale_factors"],
-            "animal_pairs_zero_based": result["animal_pairs"],
-            "animal_pairs_one_based": result["animal_pairs"] + 1,
-            "fps": args.fps,
-        },
-        do_compression=True,
-    )
     summary = {
         "source": str(args.id3d),
         "frame_count": int(coords3d.shape[0]),
@@ -85,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         "nan_count": int(sum(np.isnan(value).sum() for value in result.values())),
         "inf_count": int(sum(np.isinf(value).sum() for value in result.values())),
         "scale_factors": result["scale_factors"].tolist(),
-        "output_files": ["social_features.npz", "social_features.mat"],
+        "output_files": ["social_features.npz"],
     }
     (args.output_dir / "social_features_summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"

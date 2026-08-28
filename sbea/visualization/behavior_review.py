@@ -310,7 +310,7 @@ def write_index(
         "table{border-collapse:collapse;}td,th{border:1px solid #ccc;padding:6px 8px;} "
         ".cluster{margin:20px 0 28px;}</style></head><body>",
         "<h1>SBeA behavior review</h1>",
-        "<p>先看 3 个 cluster montage 给粗粒度行为命名，再按 86 个 L2 module 检查边界和异常片段。</p>",
+        f"<p>先看 {len(cluster_rows)} 个 cluster montage 给粗粒度行为命名，再按 {len(segment_rows)} 个 L2 module 检查边界和异常片段。</p>",
         "<h2>Cluster montage</h2>",
     ]
     for row in cluster_rows:

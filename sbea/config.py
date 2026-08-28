@@ -477,13 +477,9 @@ def load_config(
 
     calibration_path = Path(_required(calibration, "path", "calibration"))
     calibration_format = str(_required(calibration, "format", "calibration"))
-    if calibration_format not in {"matlab", "opencv_yaml"}:
+    if calibration_format not in {"npz", "opencv_yaml"}:
         raise ConfigurationError(f"Unsupported calibration.format: {calibration_format}")
     use_distortion = bool(_required(calibration, "use_distortion", "calibration"))
-    if calibration_format == "matlab" and use_distortion:
-        raise ConfigurationError(
-            "calibration.use_distortion cannot be true when MATLAB calibration has no distortion coefficients"
-        )
     if check_inputs and not calibration_path.is_file():
         raise ConfigurationError(f"Calibration file does not exist: {calibration_path}")
     if not str(_required(calibration, "length_unit", "calibration")).strip():

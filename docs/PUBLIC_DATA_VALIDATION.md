@@ -1,134 +1,119 @@
 # 公开数据验收
 
-## 数据范围
+## 当前运行
 
-- 4 个同步相机视角
-- 每路 30 秒
-- 30 FPS，共 900 帧
-- 2 只鼠
-- 每只鼠 16 个关键点
-
-配置文件为 `configs/public_rec11.yaml`。NAS 上保留的验收结果通过稳定别名访问：
+2026-08-28 在服务器 `4090D`、环境 `/home/miniconda3/envs/sbea` 完成了
+`rec11` 的 4 相机、30 FPS、900 帧、2 只鼠、16 个关键点的纯 Python NPZ
+回放链路。运行配置为：
 
 ```text
-/mnt/nas/rat_analyze/SBeA/outputs/public_rec11_accepted/
+/home/wk_workspace/code/SBeA/configs/public_rec11_replay_npz.yaml
 ```
 
-## 已生成产物
+输入数据和模型位于：
 
 ```text
-stages/segmentation/       rawresult.json、correctedresult.json、掩码视频
-stages/pose2d/             关键点 NPZ/CSV、二维姿态视频
-stages/reconstruction/     raw3d.mat、rot3d.mat、id3d.mat、三维骨架视频
-stages/identity/           predid.csv、corrpredid.csv、身份叠加视频
-stages/quality_report/     重投影、跳跃、骨长和身份质量报告
-stages/behavior_l1/        一级行为切分及时间线
-stages/behavior_l2_aca/    二级行为切片
-stages/behavior_map/       DTAK、UMAP、聚类和转移图
-stages/behavior_consensus/ 共识聚类
-stages/behavior_review_videos/ 行为命名视频和 HTML 索引
+/mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/
 ```
 
-最终结果包含 86 个 L2 行为切片、`86 x 86` DTAK 矩阵和 3 个粗粒度无监督
-行为簇。三个簇分别包含 47、13 和 26 个切片。共识聚类种子为
-`43,44,46,47,48,49,50`，最低留一法 ARI 为 `0.9243124921174344`。
-
-行为审阅入口：
+本次完整输出位于：
 
 ```text
-/mnt/nas/rat_analyze/SBeA/outputs/public_rec11_accepted/stages/behavior_review_videos/review_index.html
-/mnt/nas/rat_analyze/SBeA/outputs/public_rec11_accepted/stages/behavior_review_videos/review_index.csv
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/
 ```
 
-其中有 86 个 `module_*.mp4` 和 3 个 `cluster_*_montage.mp4`。CSV 预留
-`suggested_behavior_name` 与 `notes` 字段，供人工命名。
+运行命令：
 
-## 质量结论
+```bash
+ssh 4090D 'cd /home/wk_workspace/code/SBeA && \
+  /home/miniconda3/envs/sbea/bin/python -u scripts/run_pipeline.py \
+  --config configs/public_rec11_replay_npz.yaml --device cuda:0'
+```
 
-最终端到端审计状态为 0，配置中的质量门禁全部通过。YOLACT 分割和有效 ReID
-结果较强，但不能声称所有 VisTR、DLC 和行为指标都达到论文数值。严格行为纯度
-复核约为 `0.77 ± 0.16`；论文数值与当前公开测试协议、模型权重和数据划分并非完全
-相同，因此报告中必须保留这一限制。
+该配置回放已经验收过的 SAM3+DLC3 外部产物，因此不会重复运行分割和姿态模型，
+但会校验输入内容指纹并重新生成本项目输出和可视化。
 
-三维结果的实测指标如下：
+## 阶段结果
 
-| 指标 | 实测值 |
-| --- | ---: |
-| `id3d` 形状 | `900 x 96` (`2 x 16 x 3`) |
-| NaN/Inf | `0` |
-| 平均重投影误差 | `13.6034 px` |
-| 重投影误差中位数 | `10.2870 px` |
-| 重投影误差 P95 | `35.7376 px` |
-| 平均有效相机数/点 | `3.7324` |
-| 身份切换帧 | `1`（第 329 帧） |
+| 阶段 | 状态 | 主要输出 |
+| --- | --- | --- |
+| `preflight` | 通过 | `preflight_summary.json` |
+| `sync_check` | 通过 | `sync_summary.json`、`sync_diagnostics.npz` |
+| `segmentation` | 通过（外部输入） | 四路 mask JSON、`visualizations/camera-*_segmentation_overlay.mp4` |
+| `pose2d` | 通过（外部输入） | 四路 `camera-*/dlc_video_poses.npz`、姿态叠加视频 |
+| `reconstruction` | 通过 | `rec11-public-{raw3d,rot3d,id3d,reconstruction}.npz` |
+| `identity` | 通过 | `rec11-public-model-id3d.npz`、身份 CSV |
+| `quality_report` | 通过 | 重投影诊断图、`quality_report.json` |
+| `social_features` | 通过 | `social_features.npz` |
+| `behavior_l1` | 通过 | 三种 L1 NPZ、`l1_segments.csv` |
+| `behavior_l2_init` | 通过 | 三种初始 L2 NPZ |
+| `behavior_l2_aca` | 通过 | 三种 L2 NPZ、`l2_segments.csv` |
+| `behavior_map` | 通过 | DTAK、UMAP、聚类 CSV、行为图 |
+| `behavior_consensus` | 未通过质量门禁 | 共识标签、共分配矩阵、共识图和 `behavior_consensus_summary.json` 已保留 |
 
-行为结果为 86 个切片、3 个共识簇，簇大小分别为 `47 / 13 / 26`。最低留一
-种子共识 ARI 为 `0.9243124921174344`。这里的簇是无监督类别，需要通过审阅视频
-人工命名，不能直接等同于论文中的行为标签。
+所有通过阶段均在对应目录写有 `status.json`。共识阶段虽然生成了完整数值和图像
+产物，但由于门禁失败没有写成功状态，不能把它记为最终通过。
 
-## 最终工程验收
+## 实测指标
 
-2026-07-21 在服务器完成最终纯 Python 工程回归：
+三维重建和质量报告：
 
-- Python `3.9.15`、PyTorch `1.13.1`、torchvision `0.14.1`。
-- TensorFlow `2.10.0`、DeepLabCut `2.2.3`、OpenCV `4.7.0`。
-- VisTR 和 YOLACT++ 两个 CUDA 扩展均以 Conda 环境 CUDA `11.7` 重新编译并导入。
-- 单元测试 `12/12` 通过，自包含集成测试 `24/24` 通过。
-- 13 个阶段共 34 个验收媒体：24 张图片、10 个视频，全部真实解码通过。
-- VisTR 和 ReID 权重严格加载，无缺失或多余参数；DLC checkpoint 三个文件及关键
-  TensorFlow 张量均验证存在。
-- 模型清单共 5 个制品，文件大小和 SHA-256 全部匹配。
+- 坐标形状 `900 x 2 x 16 x 3`，NaN/Inf 为 `0`。
+- 平均重投影误差 `11.5070 px`，中位数 `8.9078 px`，P95 `30.0939 px`。
+- 平均有效视角数 `3.3166`，身份修正后的身份切换帧为 `0`。
+- 质量报告所有硬失败项均为空；相机 0、1、2 的 P95 仅产生警告。
 
-环境检查唯一失败项为 PyTorch 创建 CUDA 张量时 OOM。检查时 RTX 4090 D 的
-49140 MiB 显存被 `/app/rat_app.bin`（约 7.6 GiB）和 `VLLM::EngineCore`
-（约 40.5 GiB）占用，因此没有终止这些既有服务，也没有伪造 GPU 复核成功。
-本次保留的端到端结果本身记录的运行设备为 `cuda:0`。
+行为共识（9 个随机种子 `43,44,46,47,48,49,50,52,55`）：
 
-完整日志位于：
+- 共识簇数量为 `3`，行为模块数量为 `81`。
+- 平均成员帧级 ARI `0.490265`，门槛 `0.5`，未通过。
+- 最低留一法共识 ARI `0.920853`，门槛 `0.9`，通过。
+- 因平均成员 ARI 未通过，本次不能宣称行为共识稳定，也不能宣称 SAM3+DLC3
+  整体超过原始 SBeA。
+
+## 可视化入口
+
+分割和姿态视频：
 
 ```text
-/mnt/nas/rat_analyze/SBeA/logs/python_project_environment_check_20260721.jsonl
-/mnt/nas/rat_analyze/SBeA/logs/python_project_cuda_build_20260721/
-/mnt/nas/rat_analyze/SBeA/logs/public_rec11_python_project_validation/
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/stages/segmentation/visualizations/
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/stages/pose2d/visualizations/
 ```
 
-最终模型及来源材料位于：
+三维和行为图：
 
 ```text
-/mnt/nas/rat_analyze/SBeA/models/public/model_manifest.json
-/mnt/nas/rat_analyze/SBeA/models/public/provenance/
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/stages/quality_report/
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/stages/behavior_map/
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs/public_rec11_full_e2e/stages/behavior_consensus/
 ```
 
-## 数据盘整理
+## 环境限制
 
-2026-07-21 按固定白名单清理了历史缓存、重复实验、诊断输出和旧日志，共删除
-`86,398,939,829` 字节。没有删除公开数据、最终模型或最终验收输出。清理后 NAS
-盘点如下：
+本次回放没有重新执行原始 VisTR/YOLACT++ 分割推理。服务器当前环境报告其 DCN
+扩展缺少 `_C`/`_ext`，且没有 `nvcc`，所以使用已验收的 SAM3 分割 JSON 作为外部
+输入。原始项目 `/home/wk_workspace/code/SBeA_SAM` 未修改。
 
-| 目录 | 字节数 | 文件数 |
-| --- | ---: | ---: |
-| `data/` | `45,278,092,053` | `112,586` |
-| `models/` | `3,436,818,929` | `37` |
-| `outputs/` | `323,729,264` | `367` |
-| `logs/` | `157,426` | `9` |
-| `cache/` | `0` | `0` |
-| `tmp/` | `0` | `0` |
+## 纯 Python 数据约定
 
-`outputs/` 只保留真实结果目录和稳定别名 `public_rec11_accepted`。最终共识未采用的
-`seed_52` 和 `seed_55` 已删除，采用的 7 个种子均保留。
+当前活动链路不读取或写出 MAT。标定、三维坐标、身份、姿态和社会特征均使用 NPZ；
+CSV/JSON/PNG/MP4 只用于表格、元数据和可视化。代码目录是
+`/home/wk_workspace/code/SBeA`，数据和输出目录分别是：
+
+```text
+/mnt/nas/rat_analyze/SBeA/SBeA/data/public_data
+/mnt/nas/rat_analyze/SBeA/SBeA/outputs
+```
 
 ## 重新运行
 
 ```bash
 conda activate sbea
 cd /home/wk_workspace/code/SBeA
-
-python scripts/run_monitored.py \
-  --project-root /home/wk_workspace/code/SBeA \
-  --config configs/public_rec11.yaml \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/public_rec11 \
+python scripts/run_pipeline.py \
+  --config configs/public_rec11_replay_npz.yaml \
   --device cuda:0
 ```
 
-资源采样、阶段日志、配置指纹和输出状态会写入本次输出目录。已有成功阶段只有在
-输入指纹和产物契约仍一致时才允许断点恢复。
+需要从原始视频重新运行分割/姿态时，应先准备可用的模型权重和对应 CUDA 扩展，
+再使用 `configs/public_rec11.yaml`；缺少扩展时请继续使用外部输入回放配置。

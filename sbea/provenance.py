@@ -115,7 +115,7 @@ def external_input_fingerprints(
             result["reid_sessions"] = session_fingerprints
 
     # 行为流程可以从另一个已验收任务直接接入 id3d。它与外部 NPZ 一样必须按
-    # 内容而不是只按路径追踪，否则同名 MAT 被覆盖后会错误续跑旧聚类结果。
+    # 内容而不是只按路径追踪，否则同名 NPZ 被覆盖后会错误续跑旧聚类结果。
     behavior = config.raw.get("behavior", {})
     if isinstance(behavior, dict) and bool(behavior.get("enabled", False)):
         social = behavior.get("social_features", {})

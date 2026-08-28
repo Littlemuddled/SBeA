@@ -8,13 +8,13 @@
 为每个实验建立独立项目名，例如 `colony_a`：
 
 ```text
-/mnt/nas/rat_analyze/SBeA/
-├── data/colony_a/
+/mnt/nas/rat_analyze/SBeA/SBeA/
+├── data/public_data/colony_a/
 │   ├── raw/
 │   ├── calibration/
 │   ├── annotations/
 │   └── splits/
-├── models/colony_a/
+├── data/public_data/models/colony_a/
 │   ├── segmentation/
 │   ├── pose/
 │   └── reid/
@@ -23,7 +23,7 @@
 └── logs/colony_a/
 ```
 
-不要把视频、权重、MAT、NPZ 或训练缓存放进代码仓库。
+不要把视频、权重、NPZ 或训练缓存放进代码仓库。
 
 ## 2. 准备多视角视频
 
@@ -168,10 +168,10 @@ python scripts/train.py \
 
 ```bash
 python scripts/evaluate.py yolact \
-  --checkpoint /mnt/nas/rat_analyze/SBeA/models/colony_a/segmentation/yolact.pth \
-  --image-root /mnt/nas/rat_analyze/SBeA/data/colony_a/splits/segmentation/val/images \
-  --annotation /mnt/nas/rat_analyze/SBeA/data/colony_a/splits/segmentation/val/instances.json \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/evaluation/yolact \
+  --checkpoint /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/colony_a/segmentation/yolact.pth \
+  --image-root /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/splits/segmentation/val/images \
+  --annotation /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/splits/segmentation/val/instances.json \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/evaluation/yolact \
   --device cuda:0
 ```
 
@@ -187,8 +187,8 @@ COCA 源清单中的每个会话只能属于一个 split。示例结构：
     {
       "name": "session_001",
       "split": "train",
-      "video": "/mnt/nas/rat_analyze/SBeA/data/colony_a/raw/session_001/camera_top.mp4",
-      "segmentation_json": "/mnt/nas/rat_analyze/SBeA/data/colony_a/annotations/session_001_top.json",
+      "video": "/mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/raw/session_001/camera_top.mp4",
+      "segmentation_json": "/mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/annotations/session_001_top.json",
       "video_start_frame": 0,
       "segmentation_start_index": 0,
       "source_frame_count": 3000,
@@ -214,8 +214,8 @@ python scripts/train.py \
 
 ```bash
 python scripts/evaluate.py coca \
-  --dataset-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/training/coca_dataset \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/evaluation/coca
+  --dataset-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/training/coca_dataset \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/evaluation/coca
 ```
 
 VisTR 的每帧 query 数由 `dataset.animal_count` 设置。动物数变化时必须重新训练，不能
@@ -226,10 +226,10 @@ VisTR 的每帧 query 数由 `dataset.animal_count` 设置。动物数变化时�
 
 ```bash
 python scripts/evaluate.py vistr \
-  --checkpoint /mnt/nas/rat_analyze/SBeA/models/colony_a/segmentation/vistr.pth \
-  --dataset-root /mnt/nas/rat_analyze/SBeA/data/colony_a/splits/vistr \
+  --checkpoint /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/colony_a/segmentation/vistr.pth \
+  --dataset-root /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/splits/vistr \
   --split valid \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/evaluation/vistr \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/evaluation/vistr \
   --device cuda:0
 ```
 
@@ -258,8 +258,8 @@ python scripts/train.py \
 
 ```bash
 python scripts/evaluate.py pose \
-  --config /mnt/nas/rat_analyze/SBeA/data/colony_a/dlc/project/config.yaml \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/evaluation/pose \
+  --config /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/dlc/project/config.yaml \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/evaluation/pose \
   --gpu 0
 ```
 
@@ -280,8 +280,8 @@ training:
         split: train
         cameras:
           top:
-            video: /mnt/nas/rat_analyze/SBeA/data/colony_a/reid/mouse01/day1/top.mp4
-            segmentation_json: /mnt/nas/rat_analyze/SBeA/data/colony_a/reid/mouse01/day1/top.json
+            video: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/reid/mouse01/day1/top.mp4
+            segmentation_json: /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/reid/mouse01/day1/top.json
             video_start_frame: 0
             segmentation_start_index: 0
 ```
@@ -299,10 +299,10 @@ python scripts/train.py \
 
 ```bash
 python scripts/evaluate.py reid \
-  --checkpoint /mnt/nas/rat_analyze/SBeA/models/colony_a/reid/best.pt \
-  --manifest /mnt/nas/rat_analyze/SBeA/data/colony_a/reid/manifest.csv \
+  --checkpoint /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/models/colony_a/reid/best.pt \
+  --manifest /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/reid/manifest.csv \
   --split val \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a/evaluation/reid \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a/evaluation/reid \
   --device cuda:0
 ```
 
@@ -372,7 +372,7 @@ python scripts/run_pipeline.py --config configs/colony_a.yaml --device cuda:0 \
 python scripts/run_monitored.py \
   --project-root /home/wk_workspace/code/SBeA \
   --config configs/colony_a.yaml \
-  --output-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a \
+  --output-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a \
   --device cuda:0
 ```
 
@@ -380,7 +380,7 @@ python scripts/run_monitored.py \
 
 必须确认：
 
-- `raw3d.mat`、`rot3d.mat`、`id3d.mat` 和对应 NPZ 均存在且非空。
+- `raw3d.npz`、`rot3d.npz`、`id3d.npz` 均存在且非空。
 - 帧数、动物数和关键点数与配置一致。
 - NaN 比例不超过阈值。
 - 平均、P95、逐相机和最差帧重投影误差通过门禁。
@@ -401,7 +401,7 @@ python scripts/run_monitored.py \
 
 ```bash
 python scripts/export_behavior_review.py \
-  --run-root /mnt/nas/rat_analyze/SBeA/outputs/colony_a
+  --run-root /mnt/nas/rat_analyze/SBeA/SBeA/outputs/colony_a
 ```
 
 先查看每个 `cluster_*_montage.mp4`，再查看簇内的 `module_*.mp4`。在
@@ -422,7 +422,7 @@ python scripts/export_behavior_review.py \
 
 ```bash
 python scripts/batch.py \
-  --config-list /mnt/nas/rat_analyze/SBeA/data/colony_a/session_configs.txt \
+  --config-list /mnt/nas/rat_analyze/SBeA/SBeA/data/public_data/colony_a/session_configs.txt \
   --device cuda:0
 ```
 

@@ -63,9 +63,9 @@ def run_social_features(config: PipelineConfig, resume: bool) -> None:
     if configured_id3d is not None:
         id3d = Path(configured_id3d)
     elif config.raw["identity"]["source"] == "model":
-        id3d = config.output_dir / "stages" / "identity" / f"{stem}-model-id3d.mat"
+        id3d = config.output_dir / "stages" / "identity" / f"{stem}-model-id3d.npz"
     else:
-        id3d = config.output_dir / "stages" / "reconstruction" / f"{stem}-id3d.mat"
+        id3d = config.output_dir / "stages" / "reconstruction" / f"{stem}-id3d.npz"
     if not id3d.is_file() or id3d.stat().st_size == 0:
         raise RuntimeError(f"Missing non-empty identity 3D input: {id3d}")
     social = behavior["social_features"]
